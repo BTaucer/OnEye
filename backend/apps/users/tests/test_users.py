@@ -1,9 +1,13 @@
+import re
+
 import pytest
 from django.core.management import call_command
 
+from apps.core.exceptions import ApplicationError
 from apps.users.models import User
 from apps.users.nicknames import nickname_generate
 from apps.users.selectors import user_list
+from apps.users.services import user_create
 
 pytestmark = pytest.mark.django_db
 
@@ -41,7 +45,23 @@ def test_delete_account(client, player):
 
 
 def test_nickname_generator_format():
-    assert all(nickname_generate().isalnum() for _ in range(50))
+    for _ in range(500):
+        assert re.fullmatch(r"Player [1-9]\d{4}", nickname_generate())
+
+
+def test_created_users_get_unique_player_nicknames(db):
+    users = [user_create(email=f"u{i}@example.com") for i in range(30)]
+    nicks = [u.nickname for u in users]
+    assert len(set(nicks)) == 30
+    assert all(re.fullmatch(r"Player [1-9]\d{4}", n) for n in nicks)
+
+
+def test_nickname_generation_gives_up(db, monkeypatch):
+    user_create(email="a@example.com")
+    taken = User.objects.get().nickname
+    monkeypatch.setattr("apps.users.services.nickname_generate", lambda: taken)
+    with pytest.raises(ApplicationError):
+        user_create(email="b@example.com")
 
 
 def test_users_make_staff_command(player):

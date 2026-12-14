@@ -1,10 +1,10 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { api } from "@/lib/api";
 import type { RevealItem } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
-import { Button, ButtonLink } from "@/components/shared/Button";
+import { ButtonLink } from "@/components/shared/Button";
 import { ErrorMessage } from "@/components/shared/ErrorMessage";
 import { LoadingScreen } from "@/components/shared/LoadingScreen";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -59,7 +59,6 @@ function Section({ title, items, id }: { title: string; items: RevealItem[]; id:
 
 export function RevealPage({ id }: { id: number }) {
   const { data, error, loading, reload } = useApi(() => api.reveal(id), [id]);
-  const [shareMsg, setShareMsg] = useState<string | null>(null);
   useEffect(() => {
     void api.trackEvent("reveal_view", id).catch(() => {});
   }, [id]);
@@ -68,20 +67,6 @@ export function RevealPage({ id }: { id: number }) {
   if (error && !data) return <ErrorMessage error={error} onRetry={reload} />;
   if (!data) return null;
   const { items, my_points: p } = data;
-
-  async function share() {
-    const text = `Osvojio/la sam ${p.total} bodova u OnEye izazovu!`;
-    try {
-      if (typeof navigator.share === "function") {
-        await navigator.share({ title: "OnEye", text, url: window.location.origin });
-      } else {
-        await navigator.clipboard.writeText(`${text} ${window.location.origin}`);
-        setShareMsg("Tekst je kopiran.");
-      }
-    } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError")) setShareMsg("Dijeljenje nije uspjelo.");
-    }
-  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -96,10 +81,6 @@ export function RevealPage({ id }: { id: number }) {
           <div><div className="text-3xl font-extrabold text-yellow">{p.player}</div><div className="text-sm text-muted">igrač</div></div>
           <div><div className="text-3xl font-extrabold text-yellow">{p.juror}</div><div className="text-sm text-muted">porota</div></div>
           <div><div className="text-3xl font-extrabold text-yellow">{p.total}</div><div className="text-sm text-muted">ukupno</div></div>
-        </div>
-        <div className="mt-3">
-          <Button variant="yellow" fullWidth onClick={share}>Podijeli rezultat</Button>
-          {shareMsg && <p role="status" className="mt-2 text-sm text-muted">{shareMsg}</p>}
         </div>
       </section>
 

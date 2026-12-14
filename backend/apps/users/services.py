@@ -31,8 +31,11 @@ def _invite_check(*, invite_code: str | None) -> None:
         raise ApplicationError("Pozivni kod nije ispravan.")
 
 
+NICKNAME_ATTEMPTS = 20
+
+
 def _nickname_unique_generate() -> str:
-    for _ in range(50):
+    for _ in range(NICKNAME_ATTEMPTS):
         nickname = nickname_generate()
         if not user_nickname_taken(nickname=nickname):
             return nickname

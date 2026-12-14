@@ -7,8 +7,8 @@ from django.db import models
 from apps.users.nicknames import nickname_generate
 
 nickname_validator = RegexValidator(
-    r"^[\w-]{3,30}$",
-    "Nadimak smije imati 3 do 30 slova, brojeva, _ ili -.",
+    r"^[\w -]{3,30}$",
+    "Nadimak smije imati 3 do 30 slova, brojeva, razmaka, _ ili -.",
 )
 
 
