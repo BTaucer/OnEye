@@ -121,6 +121,8 @@ def challenge_create(admin: Sess, date: datetime, ai_ids: list[int], real_ids: l
     r = admin.post("/api/backoffice/challenges/create/", {
         "date": date.strftime("%Y-%m-%d"), "title": f"QA {date:%Y-%m-%d}",
         "ai_option_ids": ai_ids, "real_content_ids": real_ids, "jury_size": jury_size,
+        # start in the future so the scheduler's game_advance does not open the draft before the script does
+        "selection_starts_at": iso(now + timedelta(seconds=sel_in / 2)),
         "selection_ends_at": iso(now + timedelta(seconds=sel_in)), "voting_ends_at": iso(now + timedelta(seconds=vote_in)),
     })
     if r.status_code != 201:

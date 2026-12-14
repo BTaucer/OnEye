@@ -9,7 +9,7 @@ from apps.contents.models import Content
 from apps.contents.selectors import content_list
 from apps.core.exceptions import ApplicationError
 
-EDITABLE_FIELDS = ["date", "title", "selection_ends_at", "voting_ends_at", "jury_size"]
+EDITABLE_FIELDS = ["date", "title", "selection_starts_at", "selection_ends_at", "voting_ends_at", "jury_size"]
 
 NEXT_STATUS = {
     Challenge.Status.DRAFT: Challenge.Status.SELECTION,
@@ -30,8 +30,10 @@ def _challenge_fields_apply(*, challenge: Challenge, data: dict) -> None:
     for field in EDITABLE_FIELDS:
         if field in data:
             setattr(challenge, field, data[field])
-    if challenge.selection_ends_at >= challenge.voting_ends_at:
-        raise ApplicationError("Kraj odabira mora biti prije kraja glasanja.")
+    if None in (challenge.selection_starts_at, challenge.selection_ends_at, challenge.voting_ends_at):
+        raise ApplicationError("Početak odabira, kraj odabira i kraj glasanja su obavezni.")
+    if not challenge.selection_starts_at < challenge.selection_ends_at < challenge.voting_ends_at:
+        raise ApplicationError("Redoslijed mora biti: početak odabira, kraj odabira, kraj glasanja.")
     challenge.full_clean()
     challenge.save()
     if "ai_option_ids" in data:

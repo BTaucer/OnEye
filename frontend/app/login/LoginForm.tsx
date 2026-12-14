@@ -39,13 +39,13 @@ export function LoginForm() {
   }, [invite]);
 
   useEffect(() => {
-    if (me) router.replace(me.has_consented ? "/pocetna" : "/privola");
+    if (me) router.replace(me.has_consented ? (me.is_staff ? "/admin" : "/pocetna") : "/privola");
   }, [me, router]);
 
   const done = useCallback(
     (m: Me) => {
       setMe(m);
-      router.replace(m.has_consented ? "/pocetna" : "/privola");
+      router.replace(m.has_consented ? (m.is_staff ? "/admin" : "/pocetna") : "/privola");
     },
     [router, setMe],
   );

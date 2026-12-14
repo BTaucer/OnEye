@@ -1,3 +1,4 @@
+import math
 import random
 from datetime import timedelta
 
@@ -22,6 +23,13 @@ from apps.scores.services import score_round_award
 MIN_AI_OPTIONS = 2
 MIN_REAL_CONTENTS = 1
 JURY_SEEN_DAYS = 3
+MIN_AUTO_JURY = 3
+
+
+def _jury_size(challenge: Challenge, candidate_count: int) -> int:
+    """`jury_size` if set, else max(3, ceil(candidates / 2)); never more than the candidates."""
+    size = challenge.jury_size or max(MIN_AUTO_JURY, math.ceil(candidate_count / 2))
+    return min(size, candidate_count)
 
 
 @transaction.atomic
@@ -52,7 +60,9 @@ def round_start_voting(*, user, challenge_id: int) -> Challenge:
 
     seen_since = timezone.now() - timedelta(days=JURY_SEEN_DAYS)
     candidates = jury_candidate_list(user=None, challenge_id=challenge.id, seen_since=seen_since)
-    juror_ids = list(candidates.order_by("?").values_list("id", flat=True)[: challenge.jury_size])
+    juror_ids = list(
+        candidates.order_by("past_turns", "?").values_list("id", flat=True)[: _jury_size(challenge, candidates.count())]
+    )
     jury_members_create(user=user, challenge_id=challenge.id, user_ids=juror_ids)
 
     return challenge_status_advance(user=user, challenge_id=challenge.id, to_status=Challenge.Status.VOTING)
@@ -73,15 +83,27 @@ def round_close(*, user, challenge_id: int) -> Challenge:
 
 
 def round_advance_due(*, user) -> list[str]:
-    """Advance every challenge whose phase ended. One transaction per step; returns what was done."""
+    """Open due drafts and advance every challenge whose phase ended. Returns what was done (and skipped)."""
     manage_check(user=user)
     done: list[str] = []
-    for _ in range(2):  # a missed window may need selection -> voting -> revealed in one run
+    skipped: set[int] = set()
+    for _ in range(3):  # a missed window may need draft -> selection -> voting -> revealed in one run
         for challenge in challenge_due_list(user=user, now=timezone.now()):
-            if challenge.status == Challenge.Status.SELECTION:
+            label = f"Izazov {challenge.id} ({challenge.date})"
+            if challenge.status == Challenge.Status.DRAFT:
+                if challenge.id in skipped:
+                    continue
+                try:
+                    round_open(user=user, challenge_id=challenge.id)
+                except ApplicationError as exc:
+                    skipped.add(challenge.id)
+                    done.append(f"{label}: preskočeno, nije moguće otvoriti ({exc.message})")
+                    continue
+                done.append(f"{label}: izrada -> odabir")
+            elif challenge.status == Challenge.Status.SELECTION:
                 round_start_voting(user=user, challenge_id=challenge.id)
-                done.append(f"Izazov {challenge.id} ({challenge.date}): odabir -> glasanje")
+                done.append(f"{label}: odabir -> glasanje")
             else:
                 round_close(user=user, challenge_id=challenge.id)
-                done.append(f"Izazov {challenge.id} ({challenge.date}): glasanje -> otkriveno")
+                done.append(f"{label}: glasanje -> otkriveno")
     return done

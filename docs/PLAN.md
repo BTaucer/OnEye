@@ -248,3 +248,100 @@ Shared components (D): `Navbar`, `ImageCard`, `Modal`, `StatusBadge`, `LoadingSc
 - Fixed staff-as-player bug: `Vote.visible_to(staff)` returns all rows, so `vote_find` (double-vote check) and the `my_vote` subqueries in `apps/juries/selectors.py` now also filter `user_id`.
 - Frontend: backoffice report objects use `content_image_url`, `user_nickname`, `challenge_id`, `created_at`.
 - compose: backend healthcheck on `/api/auth/config/`; scheduler/frontend wait for `service_healthy`.
+
+### Agent F2 (frontend, iteration 2)
+- Times: `frontend/lib/time.ts` is the only formatter (hr-HR, Europe/Zagreb). The admin form sends naive `YYYY-MM-DDTHH:MM` strings for `selection_starts_at`, `selection_ends_at`, `voting_ends_at`; `jury_size: null` when the field is empty. The three times are required in the form.
+- Today state is shared through `TodayProvider` (`lib/today.tsx`, refetched on each route change); the nav dot shows for `step.key` `select` or `jury`.
+- The old `AdminNav` strip was removed; staff use the bottom nav (Pregled, Sadržaj, Izazovi, Korisnici, Analitika, Profil). Staff on player routes are redirected to `/admin`; login/consent send staff to `/admin`.
+- Analytics: new fields `accuracy_by_day`, `learning`, `content_accuracy` are treated as optional (missing = empty).
+
+### Agent H (backend, iteration 2)
+- `today.step`: when the current challenge is `revealed` but dated **before today** (Zagreb) and a draft is scheduled, `step` is `upcoming` (not `results`), so yesterday's results do not hide today's schedule. A revealed round dated today or later still gives `results`. `next_challenge` is always the next scheduled draft (`selection_starts_at` in the future), read with system scope (drafts stay invisible to players, no ids or images exposed). `tasks` is `[]` for staff.
+- `game_advance`: opens drafts whose `selection_starts_at` has passed; invalid drafts are reported once as `... preskočeno, nije moguće otvoriti (<reason>)` and skipped. Output ends with `Advanced N step(s), skipped M.`
+- `jury_size` null = automatic; backoffice create/update accept `jury_size: null`, responses return `null`. Challenge list rows also include `selection_starts_at`, `selection_ends_at`, `voting_ends_at`.
+- Django `PermissionDenied` messages now reach the JSON `message` (previously replaced by the DRF default), which is how `"Administratori ne sudjeluju u igri."` and `"Niste u poroti ovog izazova."` are returned. Staff also get 403 on `jury/`, `jury/vote/`, `jury/report/`.
+- Analytics: all votes-based blocks (including existing `user_accuracy`, `detection_accuracy`, `most_fooling`) now exclude staff. New `accuracy_by_day`, `learning`, `content_accuracy` as in the "analytics for the professor's questions" subsection; `learning` values are `null` / 0 when no user has votes on 2 different days. `content_accuracy.decision_correct_count` = distinct jury items of that content whose majority decision was right (accepted real / rejected AI); `rounds` = distinct challenges.
+- `GET /api/backoffice/dashboard/` `upcoming[].date` is `YYYY-MM-DD`. Seed: demo round `selection_starts_at = now - 1 min`, jury size automatic, drafts for the next 2 days at 08/16/21 with 4 AI + 4 real images each.
+- `scripts/common.challenge_create` sets `selection_starts_at` to half of `sel_in` in the future so the scheduler cannot open the draft before the script does.
+
+## 8. Iteration 2 — scheduled days, clear next step, admins don't play
+
+Decided by the user and planner. Where this section conflicts with earlier sections, **it wins**.
+
+### Product rules
+- **Admins prepare everything:** admins upload both AI and real images (`/admin/sadrzaj`, already exists) and
+  prepare a challenge per day, possibly days or weeks ahead. Players never upload.
+- **Croatian time everywhere:** all times are `Europe/Zagreb`. The backend returns datetimes with an offset in
+  Europe/Zagreb (DRF default with `TIME_ZONE`). Naive datetimes sent by the admin form are interpreted as Europe/Zagreb.
+  The frontend formats every time with `timeZone: "Europe/Zagreb"` explicitly, so the browser's zone doesn't matter.
+- **Default day schedule** (prefilled in the admin form, editable per challenge): selection 08:00–16:00, voting
+  16:00–21:00, reveal 21:00.
+- **Recommended set:** 4 AI options and 4 real images per challenge. The admin UI shows counters and warns outside
+  3–5 / 3–6. The backend keeps the minimums (≥2 AI, ≥1 real).
+- **Scoring is unchanged** (§0): player +1 per own pick accepted, juror +1 per correct vote on majority items,
+  no_majority = no points.
+- **Jury = random with rotation:** at voting start, candidates are the same as before (active, consented, **non-staff**,
+  submitted this round or seen in the last 3 days). Jury size = `jury_size` if set, else `max(3, ceil(candidates / 2))`,
+  capped at the candidate count. Pick order: fewest past jury memberships first, random among equals. Over several days
+  this gives everyone a similar number of jury turns.
+- **Admins don't play:** `is_staff` users can't submit (403 `"Administratori ne sudjeluju u igri."`), are never jury
+  candidates, and are excluded from the leaderboard, rank, `scores/me` population and analytics `user_accuracy`. In the
+  frontend, staff land on `/admin`, the bottom nav for staff shows only admin entries + Profil, and player routes redirect
+  staff to `/admin`.
+
+### Backend contract changes
+- `Challenge.selection_starts_at` (datetime, required). Validation: `selection_starts_at < selection_ends_at < voting_ends_at`.
+  `jury_size` becomes nullable (null = automatic). Backoffice create/update/list/detail include `selection_starts_at`.
+- `game_advance` also opens drafts whose `selection_starts_at` has passed (draft → selection through `round_open`). If a
+  draft is invalid (too few images), it logs a clear message and skips it; it doesn't crash the loop. The admin's
+  "Pokreni odabir" button still opens a draft early.
+- `GET /api/game/today/` adds:
+  - `step: {key, deadline}` where `deadline` is an ISO datetime or null and `key` is one of:
+    - `no_challenge`: nothing open and nothing scheduled
+    - `upcoming`: next challenge is scheduled; `deadline` = its `selection_starts_at`
+    - `select`: selection open, not submitted; `deadline` = `selection_ends_at`
+    - `wait_voting`: submitted, selection still open; `deadline` = `selection_ends_at`
+    - `jury`: voting, user is a juror with unvoted items; `deadline` = `voting_ends_at`
+    - `wait_results`: voting and (not a juror, or juror done, or missed selection); `deadline` = `voting_ends_at`
+    - `results`: the current challenge is revealed; `deadline` = null
+    - `admin`: user is staff
+  - `next_challenge: null | {date, title, selection_starts_at}`: the next scheduled draft, without image data.
+  - `challenge` objects include `selection_starts_at`.
+  Draft challenges and their images are still never visible to players.
+- `GET /api/backoffice/dashboard/` adds `upcoming: [{date, challenge_id|null, title|null, status|null}]` for today plus
+  the next 6 days, so the admin sees which days are still unprepared.
+- `GET /api/backoffice/contents/` adds the filter `?unused=true`: content never used in any challenge.
+
+### Frontend contract changes
+- `lib/types.ts` / `lib/api.ts` follow the backend changes above.
+- **Home (`/pocetna`), "Tvoj sljedeći korak":** one big card at the top driven by `step.key`. It has:
+  - a 3-step tracker "1 Odabir → 2 Porota → 3 Rezultati" showing which phase the day is in, with text + icon per state
+    (never colour alone);
+  - one sentence saying exactly what to do now;
+  - a live countdown to `deadline` plus the absolute time ("do 16:00");
+  - at most one primary button (`select` → `/izazov`, `jury` → `/porota`, `results` → `/otkrivanje/[id]`).
+  Waiting states say what happens next and when (e.g. "Porota glasa do 21:00. Rezultati u 21:00.").
+  Everything else on the page (points, top 5) goes below the card. The bottom nav shows a dot with text for screen
+  readers on Početna when an action is pending (`select` or `jury`).
+- **Admin challenge form:** fields date, title, `selection_starts_at`, `selection_ends_at`, `voting_ends_at` (prefilled
+  08:00 / 16:00 / 21:00 HR time for the chosen date), jury size (empty = "automatski"), and AI / real pickers with
+  counters and the 4+4 recommendation. Every time is labelled "(HR vrijeme)". Drafts with a start time show the status
+  "Zakazano — otvara se <dan> u 08:00". Add a "Kopiraj za sljedeći dan" action that prefills a new draft for date+1
+  with the same times, without images.
+- **Admin dashboard:** "Sljedećih 7 dana" list from `upcoming`; unprepared days are flagged with text and link to create.
+- **Content manager:** filter "Neiskorištene" (`unused=true`) so the admin can see which images are still free.
+
+### Iteration 2 addition: analytics for the professor's questions
+The professor's feedback asks for "točnost prepoznavanja po sadržaju, koji su sadržaji prevarili većinu te uči li kroz dane
+porota ili igrači". The backoffice `analytics/` response adds:
+- `accuracy_by_day: [{date, votes, jury_accuracy, picks, fooled_share}]`, revealed rounds only, by challenge date
+  (Europe/Zagreb), ascending. `jury_accuracy` = correct votes / votes (0–1 | null). `fooled_share` = player picks whose
+  item was accepted / picks (0–1 | null).
+- `learning: {first_day_accuracy, last_day_accuracy, users_improved, users_compared}`. Per user (non-staff) with votes
+  on ≥2 different revealed days, compare their accuracy on their first and last voting day. `users_improved` counts
+  users whose accuracy rose. The two day accuracies are averages over those users.
+- `content_accuracy: [{content_id, image_url, origin, votes, correct_share, decision_correct_count, rounds}]` for every
+  content voted on in revealed rounds, sorted by `correct_share` ascending (hardest first).
+Frontend `/admin/analitika`: an "Učenje kroz dane" line/bar chart (jury_accuracy and fooled_share per day, with a data
+table fallback), the learning summary in one sentence plus numbers, and a "Točnost po slici" list (2-column cards:
+image, origin label, correct %, votes).

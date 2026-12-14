@@ -56,7 +56,7 @@ def score_stats_list(*, user) -> UserQuerySet:
 
 
 def _population(*, user) -> UserQuerySet:
-    return score_stats_list(user=user).filter(is_active=True).filter(Q(challenges_played__gt=0) | ~Q(points=0))
+    return score_stats_list(user=user).filter(is_active=True, is_staff=False).filter(Q(challenges_played__gt=0) | ~Q(points=0))
 
 
 def score_leaderboard_list():
@@ -73,7 +73,7 @@ def score_leaderboard_list():
 
 def score_my_stats_get(*, user) -> dict:
     me = score_stats_list(user=user).get(pk=user.pk)
-    in_population = me.challenges_played > 0 or me.points != 0
+    in_population = not me.is_staff and (me.challenges_played > 0 or me.points != 0)
     rank = _population(user=None).filter(points__gt=me.points).count() + 1 if in_population else None
     return {
         "total_points": me.points,

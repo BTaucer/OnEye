@@ -4,6 +4,8 @@ import { Suspense, useEffect } from "react";
 import { useMe } from "@/lib/auth";
 import { LoadingScreen } from "./LoadingScreen";
 
+const PLAYER_ROUTES = ["/pocetna", "/izazov", "/porota", "/otkrivanje", "/poredak"];
+
 /**
  * guest -> `/`; signed-in but not consented -> `/privola`; non-staff on `/admin*` -> `/pocetna`.
  * `allowUnconsented` is for /privola itself. Renders children only when access is OK.
@@ -24,6 +26,8 @@ function AuthGuardInner({
     if (!me) redirect = "/";
     else if (!me.has_consented && !allowUnconsented) redirect = "/privola";
     else if (pathname.startsWith("/admin") && !me.is_staff) redirect = "/pocetna";
+    else if (me.is_staff && PLAYER_ROUTES.some((r) => pathname === r || pathname.startsWith(r + "/")))
+      redirect = "/admin"; // admins don't play
   }
 
   useEffect(() => {

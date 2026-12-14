@@ -8,8 +8,20 @@ class TodayChallengeSerializer(serializers.Serializer):
     date = serializers.DateField()
     title = serializers.CharField()
     status = serializers.CharField()
+    selection_starts_at = serializers.DateTimeField()
     selection_ends_at = serializers.DateTimeField()
     voting_ends_at = serializers.DateTimeField()
+
+
+class TodayStepSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    deadline = serializers.DateTimeField(allow_null=True)
+
+
+class TodayNextChallengeSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    title = serializers.CharField()
+    selection_starts_at = serializers.DateTimeField()
 
 
 class TodayOutputSerializer(serializers.Serializer):
@@ -18,6 +30,8 @@ class TodayOutputSerializer(serializers.Serializer):
     is_juror = serializers.BooleanField()
     jury_progress = serializers.DictField(allow_null=True)
     tasks = serializers.ListField(child=serializers.DictField())
+    step = TodayStepSerializer()
+    next_challenge = TodayNextChallengeSerializer(allow_null=True)
     total_points = serializers.IntegerField()
     rank = serializers.IntegerField(allow_null=True)
     leaderboard_top = serializers.SerializerMethodField()

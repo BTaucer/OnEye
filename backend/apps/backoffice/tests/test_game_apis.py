@@ -17,6 +17,7 @@ def payload(ai, real, **extra) -> dict:
         "title": "Novi izazov",
         "ai_option_ids": [c.id for c in ai],
         "real_content_ids": [c.id for c in real],
+        "selection_starts_at": (now - timedelta(hours=1)).isoformat(),
         "selection_ends_at": (now + timedelta(hours=1)).isoformat(),
         "voting_ends_at": (now + timedelta(hours=2)).isoformat(),
         "jury_size": 3,
@@ -67,10 +68,13 @@ def test_challenge_lifecycle_via_api(client, staff, make_user):
     assert client.post(f"/api/backoffice/challenges/{cid}/close/").status_code == 200  # idempotent
 
     listing = client.get("/api/backoffice/challenges/").json()
-    assert listing == [
-        {"id": cid, "date": "2026-12-20", "title": "Preimenovan", "status": "revealed",
-         "submissions": 1, "jurors": 1, "votes": 0}
-    ]
+    assert len(listing) == 1
+    row = listing[0]
+    assert {k: row[k] for k in ("id", "date", "title", "status", "submissions", "jurors", "votes")} == {
+        "id": cid, "date": "2026-12-20", "title": "Preimenovan", "status": "revealed",
+        "submissions": 1, "jurors": 1, "votes": 0,
+    }
+    assert {"selection_starts_at", "selection_ends_at", "voting_ends_at"} <= set(row)
 
 
 def test_challenge_validation_errors(client, staff):

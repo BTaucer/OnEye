@@ -9,6 +9,8 @@ from apps.challenges.selectors import (
     challenge_detail_get,
     challenge_get,
     challenge_last_revealed_get,
+    challenge_next_scheduled_get,
+    challenge_upcoming_list,
     submission_find,
 )
 from apps.juries.selectors import (
@@ -25,8 +27,28 @@ from apps.users.selectors import user_list
 
 TOP_SIZE = 5
 ACTIVE_DAYS = 7
+UPCOMING_DAYS = 7
 LABEL_SELECT = "Odaberi sliku koja najvjerojatnije zavarava porotu"
 LABEL_JURY = "Sudjeluj u poroti"
+
+
+def _step_get(*, user, challenge: Challenge | None, next_challenge: Challenge | None, submission, progress, is_juror):
+    """What the player should do now: `{key, deadline}`; see PLAN §8."""
+    if user.is_staff:
+        return {"key": "admin", "deadline": None}
+    if challenge is None or challenge.status == Challenge.Status.REVEALED:
+        past_round = challenge is not None and challenge.date >= timezone.localdate()
+        if next_challenge is not None and not past_round:
+            return {"key": "upcoming", "deadline": next_challenge.selection_starts_at}
+        if challenge is None:
+            return {"key": "no_challenge", "deadline": None}
+        return {"key": "results", "deadline": None}
+    if challenge.status == Challenge.Status.SELECTION:
+        key = "wait_voting" if submission is not None else "select"
+        return {"key": key, "deadline": challenge.selection_ends_at}
+    if is_juror and progress is not None and progress["voted"] < progress["total"]:
+        return {"key": "jury", "deadline": challenge.voting_ends_at}
+    return {"key": "wait_results", "deadline": challenge.voting_ends_at}
 
 
 def today_get(*, user) -> dict:
@@ -41,11 +63,17 @@ def today_get(*, user) -> dict:
             progress = jury_progress_get(user=user, challenge_id=challenge.id)
 
     tasks = []
-    if challenge is not None and challenge.status in (Challenge.Status.SELECTION, Challenge.Status.VOTING):
+    if (
+        not user.is_staff
+        and challenge is not None
+        and challenge.status in (Challenge.Status.SELECTION, Challenge.Status.VOTING)
+    ):
         tasks.append({"key": "select", "label": LABEL_SELECT, "done": submission is not None})
         if progress is not None:
             tasks.append({"key": "jury", "label": LABEL_JURY, "done": progress["voted"] >= progress["total"]})
 
+    # Drafts are invisible to players, so the schedule teaser is read with the system scope (no image data).
+    next_challenge = challenge_next_scheduled_get(user=None, now=timezone.now())
     stats = score_my_stats_get(user=user)
     last_revealed = challenge_last_revealed_get(user=user)
     return {
@@ -54,6 +82,15 @@ def today_get(*, user) -> dict:
         "is_juror": is_juror,
         "jury_progress": progress,
         "tasks": tasks,
+        "step": _step_get(
+            user=user,
+            challenge=challenge,
+            next_challenge=next_challenge,
+            submission=submission,
+            progress=progress,
+            is_juror=is_juror,
+        ),
+        "next_challenge": next_challenge,
         "total_points": stats["total_points"],
         "rank": stats["rank"],
         "leaderboard_top": score_leaderboard_list()[:TOP_SIZE],
@@ -68,6 +105,22 @@ def reveal_get(*, user, challenge_id: int) -> dict:
         "items": items,
         "my_points": score_round_points_get(user=user, challenge_id=challenge_id),
     }
+
+
+def _upcoming_get(*, user) -> list[dict]:
+    """Today plus the next 6 days (Europe/Zagreb dates) with the challenge prepared for each, if any."""
+    today = timezone.localdate()
+    days = [today + timedelta(days=n) for n in range(UPCOMING_DAYS)]
+    by_date = {c.date: c for c in challenge_upcoming_list(user=user, first=days[0], last=days[-1])}
+    return [
+        {
+            "date": day,
+            "challenge_id": by_date[day].id if day in by_date else None,
+            "title": by_date[day].title if day in by_date else None,
+            "status": by_date[day].status if day in by_date else None,
+        }
+        for day in days
+    ]
 
 
 def dashboard_get(*, user) -> dict:
@@ -90,6 +143,7 @@ def dashboard_get(*, user) -> dict:
         "users_total": users.count(),
         "users_active_7d": users.filter(last_seen_at__gte=timezone.now() - timedelta(days=ACTIVE_DAYS)).count(),
         "challenge": summary,
+        "upcoming": _upcoming_get(user=user),
     }
 
 

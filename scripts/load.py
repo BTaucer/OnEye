@@ -52,6 +52,8 @@ def play_day(admin: Sess, users: list[Sess], ai: list[dict], real: list[dict], d
     ch = challenge_create(admin, date, [c["id"] for c in ai], [c["id"] for c in real], jury_size=len(users) + 100)
     cid = ch["id"]
     assert admin.post(f"/api/backoffice/challenges/{cid}/open/").status_code == 200
+    r = admin.post(f"/api/challenges/{cid}/submit/", {"content_id": ai[0]["id"]})
+    C.ok(r.status_code == 403, "admins don't play: submit as admin -> 403", r.status_code)
     players = [u for u in users if rng.random() < participate]
     picks: dict[str, int] = {}
 

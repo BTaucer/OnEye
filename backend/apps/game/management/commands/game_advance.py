@@ -12,6 +12,7 @@ class Command(BaseCommand):
             done = round_advance_due(user=None)
         except ApplicationError as exc:
             raise CommandError(exc.message) from exc
+        skipped = [line for line in done if "preskočeno" in line]
         for line in done:
-            self.stdout.write(line)
-        self.stdout.write(self.style.SUCCESS(f"Advanced {len(done)} step(s)."))
+            self.stdout.write(self.style.WARNING(line) if line in skipped else line)
+        self.stdout.write(self.style.SUCCESS(f"Advanced {len(done) - len(skipped)} step(s), skipped {len(skipped)}."))

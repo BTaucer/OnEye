@@ -26,6 +26,7 @@ def _challenge(day: date, status: str) -> Challenge:
         date=day,
         title="t",
         status=status,
+        selection_starts_at=now - timedelta(hours=1),
         selection_ends_at=now + timedelta(hours=1),
         voting_ends_at=now + timedelta(hours=2),
     )
@@ -156,7 +157,7 @@ def test_overview_query_count_is_constant(staff, scenario, make_user):
         _item(revealed, "ai", "rejected", 10 + i)
     with CaptureQueriesContext(connection) as large:
         analytics_overview_get(user=staff)
-    assert len(small) == len(large) == 7
+    assert len(small) == len(large) == 11
 
 
 def _csv(client, table: str) -> tuple[list[dict], str]:

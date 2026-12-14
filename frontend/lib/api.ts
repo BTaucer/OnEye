@@ -120,7 +120,7 @@ export const api = {
 
   // ---- backoffice (staff) ----
   bo: {
-    contents: (f: { origin?: T.Origin; include_removed?: boolean } = {}) =>
+    contents: (f: { origin?: T.Origin; include_removed?: boolean; unused?: boolean } = {}) =>
       request<T.BoContent[]>(`/api/backoffice/contents/${qs(f)}`),
     createContent: (c: T.BoContentUpload) => {
       const form = new FormData();

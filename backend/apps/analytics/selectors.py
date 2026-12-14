@@ -1,12 +1,31 @@
 from django.core.files.storage import default_storage
-from django.db.models import BooleanField, Case, CharField, Count, ExpressionWrapper, F, FloatField, Q, Value, When
+from django.db.models import (
+    Avg,
+    BooleanField,
+    Case,
+    CharField,
+    Count,
+    ExpressionWrapper,
+    Exists,
+    F,
+    FloatField,
+    Max,
+    Min,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, TruncDate
 
 from apps.analytics.models import ActivityEvent, ActivityEventQuerySet
+from apps.challenges.db import SubqueryCount
 from apps.challenges.selectors import challenge_list, submission_list
 from apps.juries.models import JuryItem
 from apps.juries.selectors import vote_list
 from apps.scores.selectors import score_entry_list
+from apps.users.selectors import user_list
 
 TOP_FOOLING_LIMIT = 10
 EXPORT_TABLES = ("votes", "submissions", "events", "scores")
@@ -30,7 +49,11 @@ def activity_event_list(*, user, filters: dict | None = None) -> ActivityEventQu
 
 def _revealed_vote_list(*, user, filters: dict | None):
     """Votes on revealed rounds only: origin is never read from an unrevealed round."""
-    return vote_list(user=user, filters=filters).filter(item__challenge__status="revealed").order_by()
+    return (
+        vote_list(user=user, filters=filters)
+        .filter(item__challenge__status="revealed", user__is_staff=False)
+        .order_by()
+    )
 
 
 def _share(part: int, whole: int) -> float | None:
@@ -133,6 +156,119 @@ def _most_fooling(*, user, filters: dict | None) -> list[dict]:
     ]
 
 
+def _ratio(part: str, whole: str) -> ExpressionWrapper:
+    return ExpressionWrapper(Cast(F(part), FloatField()) / Cast(F(whole), FloatField()), output_field=FloatField())
+
+
+def _accuracy_by_day(*, user, filters: dict | None) -> list[dict]:
+    """Per challenge date (revealed rounds): jury accuracy and the share of player picks that fooled the jury."""
+    votes = (
+        _revealed_vote_list(user=user, filters=filters)
+        .values("item__challenge__date")
+        .annotate(votes=Count("id"), correct=Count("id", filter=_CORRECT))
+    )
+    accepted = JuryItem.objects.filter(
+        challenge_id=OuterRef("challenge_id"), content_id=OuterRef("content_id"), decision=JuryItem.Decision.ACCEPTED
+    )
+    picks = (
+        submission_list(user=user, filters=filters)
+        .filter(challenge__status="revealed", user__is_staff=False)
+        .order_by()
+        .values("challenge__date")
+        .annotate(picks=Count("id"), fooled=Count("id", filter=Exists(accepted)))
+    )
+    days: dict = {}
+    for row in votes:
+        days.setdefault(row["item__challenge__date"], {})["votes"] = (row["votes"], row["correct"])
+    for row in picks:
+        days.setdefault(row["challenge__date"], {})["picks"] = (row["picks"], row["fooled"])
+    result = []
+    for day, parts in sorted(days.items()):
+        vote_count, correct = parts.get("votes", (0, 0))
+        pick_count, fooled = parts.get("picks", (0, 0))
+        result.append(
+            {
+                "date": day.isoformat(),
+                "votes": vote_count,
+                "jury_accuracy": _share(correct, vote_count),
+                "picks": pick_count,
+                "fooled_share": _share(fooled, pick_count),
+            }
+        )
+    return result
+
+
+def _learning(*, user, filters: dict | None) -> dict:
+    """Compare each non-staff voter's accuracy on their first and last voting day (revealed rounds)."""
+    votes = _revealed_vote_list(user=user, filters=filters)
+    own = votes.filter(user=OuterRef("pk"))
+    per_user = own.values("user")
+    day = "item__challenge__date"
+
+    def day_votes(day_ref: str):
+        return own.filter(**{day: OuterRef(day_ref)})
+
+    rows = (
+        user_list(user=user)
+        .filter(is_staff=False)
+        .annotate(
+            first_day=Subquery(per_user.annotate(d=Min(day)).values("d")[:1]),
+            last_day=Subquery(per_user.annotate(d=Max(day)).values("d")[:1]),
+        )
+        .filter(first_day__lt=F("last_day"))
+        .annotate(
+            first_votes=SubqueryCount(day_votes("first_day")),
+            first_correct=SubqueryCount(day_votes("first_day").filter(_CORRECT)),
+            last_votes=SubqueryCount(day_votes("last_day")),
+            last_correct=SubqueryCount(day_votes("last_day").filter(_CORRECT)),
+        )
+        .annotate(first_acc=_ratio("first_correct", "first_votes"), last_acc=_ratio("last_correct", "last_votes"))
+    )
+    totals = rows.aggregate(
+        first=Avg("first_acc"),
+        last=Avg("last_acc"),
+        compared=Count("pk"),
+        improved=Count("pk", filter=Q(last_acc__gt=F("first_acc"))),
+    )
+    return {
+        "first_day_accuracy": totals["first"],
+        "last_day_accuracy": totals["last"],
+        "users_improved": totals["improved"],
+        "users_compared": totals["compared"],
+    }
+
+
+def _content_accuracy(*, user, filters: dict | None) -> list[dict]:
+    """Every content voted on in revealed rounds, hardest (lowest correct share) first."""
+    correct_decision = (Q(item__decision="accepted") & Q(item__content__origin="real")) | (
+        Q(item__decision="rejected") & Q(item__content__origin="ai")
+    )
+    rows = (
+        _revealed_vote_list(user=user, filters=filters)
+        .values("item__content_id", "item__content__origin", "item__content__image")
+        .annotate(
+            votes=Count("id"),
+            correct=Count("id", filter=_CORRECT),
+            decision_correct_count=Count("item", distinct=True, filter=correct_decision),
+            rounds=Count("item__challenge", distinct=True),
+        )
+        .annotate(correct_share=_ratio("correct", "votes"))
+        .order_by("correct_share", "-votes", "item__content_id")
+    )
+    return [
+        {
+            "content_id": r["item__content_id"],
+            "image_url": default_storage.url(r["item__content__image"]),
+            "origin": r["item__content__origin"],
+            "votes": r["votes"],
+            "correct_share": r["correct_share"],
+            "decision_correct_count": r["decision_correct_count"],
+            "rounds": r["rounds"],
+        }
+        for r in rows
+    ]
+
+
 def analytics_overview_get(*, user, filters: dict | None = None) -> dict:
     """Staff analytics over revealed rounds; a fixed number of queries whatever the row count."""
     votes = _vote_totals(user=user, filters=filters)
@@ -147,6 +283,9 @@ def analytics_overview_get(*, user, filters: dict | None = None) -> dict:
         "items": _item_totals(user=user, filters=filters),
         "user_accuracy": _user_accuracy(user=user, filters=filters),
         "most_fooling": _most_fooling(user=user, filters=filters),
+        "accuracy_by_day": _accuracy_by_day(user=user, filters=filters),
+        "learning": _learning(user=user, filters=filters),
+        "content_accuracy": _content_accuracy(user=user, filters=filters),
     }
 
 

@@ -218,15 +218,15 @@ def test_me_without_games(client, player):
     assert me == {"total_points": 0, "rank": None, "challenges_played": 0, "jury_accuracy": None, "fooled_count": 0}
 
 
-def test_staff_juror_sees_only_own_votes(client, staff, players):
-    """Staff may play; `visible_to(staff)` sees all rows, so 'my' lookups must still filter by user."""
+def test_juror_sees_only_own_votes(client, staff, players):
+    """`visible_to` of a user may see all rows, so 'my' lookups must still filter by user."""
     ai, real = contents_make(staff)
-    p1, p2, _ = players
-    challenge = round_to_voting(staff, {p1: ai[0], p2: ai[0], staff: ai[1]}, ai, real)
+    p1, p2, p3 = players
+    challenge = round_to_voting(staff, {p1: ai[0], p2: ai[0], p3: ai[1]}, ai, real)
     everything_accept = {ai[0].id: "accept", ai[1].id: "accept", real[0].id: "accept", real[1].id: "accept"}
     votes_cast(p1, challenge, everything_accept)
-    votes_cast(staff, challenge, {ai[0].id: "reject", real[0].id: "reject", real[1].id: "reject"})  # no double-vote false positive
+    votes_cast(p3, challenge, {ai[0].id: "reject", real[0].id: "reject", real[1].id: "reject"})
     round_close(user=staff, challenge_id=challenge.id)
-    body = get(client, staff, f"/api/challenges/{challenge.id}/reveal/").json()
+    body = get(client, p3, f"/api/challenges/{challenge.id}/reveal/").json()
     mine = {i["item_id"]: i["my_vote"] for i in body["items"]}
     assert sorted(v for v in mine.values() if v) == ["reject", "reject", "reject"]

@@ -28,9 +28,22 @@ export type TodayChallenge = {
   date: string;
   title: string;
   status: ChallengeStatus;
+  selection_starts_at: string | null;
   selection_ends_at: string | null;
   voting_ends_at: string | null;
 };
+
+export type StepKey =
+  | "no_challenge"
+  | "upcoming"
+  | "select"
+  | "wait_voting"
+  | "jury"
+  | "wait_results"
+  | "results"
+  | "admin";
+export type TodayStep = { key: StepKey; deadline: string | null };
+export type NextChallenge = { date: string; title: string; selection_starts_at: string | null };
 
 export type LeaderboardTopEntry = { rank: number; nickname: string; points: number; is_me: boolean };
 
@@ -44,6 +57,8 @@ export type Today = {
   rank: number | null;
   leaderboard_top: LeaderboardTopEntry[];
   last_revealed_challenge_id: number | null;
+  step: TodayStep;
+  next_challenge: NextChallenge | null;
 };
 
 export type ChallengeOption = { id: number; image_url: string };
@@ -139,6 +154,13 @@ export type BoDashboard = {
     jurors_done: number;
     jurors_total: number;
   };
+  upcoming: BoUpcomingDay[];
+};
+export type BoUpcomingDay = {
+  date: string;
+  challenge_id: number | null;
+  title: string | null;
+  status: ChallengeStatus | null;
 };
 
 export type BoChallengeRow = {
@@ -156,9 +178,10 @@ export type BoChallengeDetail = {
   date: string;
   title: string;
   status: ChallengeStatus;
+  selection_starts_at: string | null;
   selection_ends_at: string | null;
   voting_ends_at: string | null;
-  jury_size: number;
+  jury_size: number | null;
   ai_option_ids: number[];
   real_content_ids: number[];
   submissions: number;
@@ -172,12 +195,39 @@ export type BoChallengeInput = {
   title: string;
   ai_option_ids: number[];
   real_content_ids: number[];
+  selection_starts_at: string | null;
   selection_ends_at: string | null;
   voting_ends_at: string | null;
-  jury_size: number;
+  jury_size: number | null;
+};
+
+export type BoAccuracyDay = {
+  date: string;
+  votes: number;
+  jury_accuracy: number | null;
+  picks: number;
+  fooled_share: number | null;
+};
+export type BoLearning = {
+  first_day_accuracy: number | null;
+  last_day_accuracy: number | null;
+  users_improved: number;
+  users_compared: number;
+};
+export type BoContentAccuracy = {
+  content_id: number;
+  image_url: string;
+  origin: Origin;
+  votes: number;
+  correct_share: number | null;
+  decision_correct_count: number;
+  rounds: number;
 };
 
 export type BoAnalytics = {
+  accuracy_by_day?: BoAccuracyDay[];
+  learning?: BoLearning | null;
+  content_accuracy?: BoContentAccuracy[];
   participation_by_day: { date: string; active_users: number; submissions: number; votes: number }[];
   detection_accuracy: { overall: number | null; ai: number | null; real: number | null };
   juror_agreement: number | null;

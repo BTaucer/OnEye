@@ -8,7 +8,7 @@ export function RedirectIfSignedIn() {
   const { me } = useMe();
   const router = useRouter();
   useEffect(() => {
-    if (me) router.replace(me.has_consented ? "/pocetna" : "/privola");
+    if (me) router.replace(me.has_consented ? (me.is_staff ? "/admin" : "/pocetna") : "/privola");
   }, [me, router]);
   return null;
 }

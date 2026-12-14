@@ -225,9 +225,10 @@ function EditForm({ item, onClose, onSaved }: { item: BoContent; onClose: () => 
 export function ContentManager() {
   const [origin, setOrigin] = useState<Origin | "">("");
   const [removed, setRemoved] = useState(false);
+  const [unused, setUnused] = useState(false);
   const { data, error, loading, reload } = useApi(
-    () => api.bo.contents({ origin: origin || undefined, include_removed: removed }),
-    [origin, removed],
+    () => api.bo.contents({ origin: origin || undefined, include_removed: removed, unused: unused || undefined }),
+    [origin, removed, unused],
   );
   const [editing, setEditing] = useState<BoContent | null>(null);
   const [removing, setRemoving] = useState<BoContent | null>(null);
@@ -274,6 +275,17 @@ export function ContentManager() {
               <option value="real">Stvarno</option>
             </select>
           </div>
+          <button
+            type="button"
+            aria-pressed={unused}
+            onClick={() => setUnused((u) => !u)}
+            className={`inline-flex min-h-12 items-center gap-2 rounded-full border-2 px-4 font-semibold ${
+              unused ? "border-teal bg-navy-600 text-teal-300" : "border-navy-500 text-ink"
+            }`}
+          >
+            <span aria-hidden="true">{unused ? "✓" : "○"}</span>
+            Neiskorištene
+          </button>
           <label className="flex min-h-12 items-center gap-2">
             <input
               type="checkbox"

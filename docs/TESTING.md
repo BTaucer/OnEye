@@ -31,3 +31,11 @@ All runs are against the real stack (Docker, Postgres 17) through the frontend o
 ## Not covered
 
 Google sign-in (needs real credentials), the jury/reveal pages in the headless browser (covered via API in e2e), real multi-day wall-clock behaviour (back-dated instead), load beyond ~30 users.
+
+## Iteration 2 results
+
+- pytest 134 passed; check_layers 0 violations; makemigrations clean; `pnpm lint` and `pnpm build` pass. Fresh `compose down -v && up --build` + `core_seed`: logs clean, scheduler prints `Advanced N step(s), skipped M.`
+- e2e: 542 checks, 0 failed (now also checks admins don't play, `step`, upcoming, `unused` filter; admin excluded from leaderboard/rank). load (30 users, 3 days): 1542 checks (1442 on re-run), 0 failed, 0 5xx, p95 about 420 ms.
+- By hand: a draft with `selection_starts_at` in the past was opened by the scheduler within 60 s; a naive "08:00" is stored and returned as `08:00+01:00`; staff get 403 on submit/jury and are not on the leaderboard; analytics `accuracy_by_day`, `learning`, `content_accuracy` present and plausible after load. Jury rotation is covered by unit tests (`apps/game/tests/test_iteration2.py`), not by the load run (it uses jury size 100).
+- Browser (`scripts/iter2_smoke.py player|analytics`, 390x844): home step card through select, wait_voting, jury, wait_results, results (button/link, nav dot only for select and jury); staff redirect and staff nav; admin form 08/16/21 prefill, follows date, "(HR vrijeme)", "Kopiraj za sljedeći dan", "Sljedećih 7 dana", "Neiskorištene"; analytics sections; no horizontal overflow. 0 problems.
+- Fixes: `scripts/e2e.py` treated the staff admin as a player (leaderboard/challenges_played) and expected step `results` even while the seeded demo round was still running.

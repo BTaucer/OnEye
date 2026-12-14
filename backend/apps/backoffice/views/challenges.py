@@ -14,9 +14,10 @@ class ChallengeInputSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=200)
     ai_option_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False)
     real_content_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False)
+    selection_starts_at = serializers.DateTimeField()
     selection_ends_at = serializers.DateTimeField()
     voting_ends_at = serializers.DateTimeField()
-    jury_size = serializers.IntegerField(min_value=1, required=False, default=5)
+    jury_size = serializers.IntegerField(min_value=1, required=False, allow_null=True, default=None)
 
 
 class ChallengeListItemSerializer(serializers.Serializer):
@@ -24,6 +25,9 @@ class ChallengeListItemSerializer(serializers.Serializer):
     date = serializers.DateField()
     title = serializers.CharField()
     status = serializers.CharField()
+    selection_starts_at = serializers.DateTimeField()
+    selection_ends_at = serializers.DateTimeField()
+    voting_ends_at = serializers.DateTimeField()
     submissions = serializers.IntegerField(source="submissions_count")
     jurors = serializers.IntegerField(source="jurors_count")
     votes = serializers.IntegerField(source="votes_count")
@@ -55,9 +59,10 @@ class ChallengeDetailSerializer(serializers.Serializer):
     date = serializers.DateField(source="challenge.date")
     title = serializers.CharField(source="challenge.title")
     status = serializers.CharField(source="challenge.status")
+    selection_starts_at = serializers.DateTimeField(source="challenge.selection_starts_at")
     selection_ends_at = serializers.DateTimeField(source="challenge.selection_ends_at")
     voting_ends_at = serializers.DateTimeField(source="challenge.voting_ends_at")
-    jury_size = serializers.IntegerField(source="challenge.jury_size")
+    jury_size = serializers.IntegerField(source="challenge.jury_size", allow_null=True)
     ai_option_ids = serializers.ListField(child=serializers.IntegerField())
     real_content_ids = serializers.ListField(child=serializers.IntegerField())
     submissions = serializers.IntegerField()

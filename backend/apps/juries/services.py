@@ -65,6 +65,7 @@ def vote_create(*, user, challenge_id: int, item_id: int, decision: str, confide
 @transaction.atomic
 def jury_item_report(*, user, challenge_id: int, item_id: int, reason: str):
     """A juror reports an item; the content id is resolved here and never sent to the client."""
+    player_check(user=user)
     challenge = challenge_get(user=user, challenge_id=challenge_id)
     if challenge.status != Challenge.Status.VOTING:
         raise ApplicationError("Glasanje trenutno nije otvoreno.")

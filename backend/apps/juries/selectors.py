@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404
 
 from apps.challenges.db import SubqueryCount
 from apps.challenges.models import Challenge
+from apps.challenges.policies import player_check
 from apps.challenges.selectors import challenge_get, challenge_list, submission_list
 from apps.core.exceptions import ApplicationError
 from apps.juries.models import JuryItem, JuryItemQuerySet, JuryMember, JuryMemberQuerySet, Vote, VoteQuerySet
@@ -75,6 +76,7 @@ def jury_progress_get(*, user, challenge_id: int) -> dict | None:
 
 def jury_item_list_for_juror(*, user, challenge_id: int) -> JuryItemQuerySet:
     """Items a juror still sees: voting round, own picks excluded, ordered by position. No origin."""
+    player_check(user=user)
     challenge = challenge_get(user=user, challenge_id=challenge_id)
     if challenge.status != Challenge.Status.VOTING:
         raise ApplicationError("Glasanje trenutno nije otvoreno.")
@@ -122,12 +124,17 @@ def jury_item_list_reveal(*, user, challenge_id: int) -> JuryItemQuerySet:
 
 
 def jury_candidate_list(*, user, challenge_id: int, seen_since: datetime) -> UserQuerySet:
-    """Active, consented users who submitted in the round or were seen since `seen_since`."""
+    """Active, consented, non-staff users who submitted in the round or were seen since `seen_since`.
+
+    Annotated with `past_turns` (jury memberships so far) for rotation.
+    """
     submitted = submission_list(user=None, filters={"challenge_id": challenge_id}).filter(user_id=OuterRef("pk"))
+    turns = JuryMember.objects.filter(user_id=OuterRef("pk"))
     return (
         user_list(user=user)
-        .filter(is_active=True, consented_at__isnull=False)
+        .filter(is_active=True, is_staff=False, consented_at__isnull=False)
         .filter(Q(last_seen_at__gte=seen_since) | Exists(submitted))
+        .annotate(past_turns=SubqueryCount(turns))
     )
 
 

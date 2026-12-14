@@ -29,6 +29,7 @@ class ContentListApi(APIView):
     class FilterSerializer(serializers.Serializer):
         origin = serializers.ChoiceField(choices=Content.Origin.choices, required=False)
         include_removed = serializers.BooleanField(required=False, default=False)
+        unused = serializers.BooleanField(required=False, default=False)
 
     def get(self, request):
         filters = self.FilterSerializer(data=request.query_params)

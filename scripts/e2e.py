@@ -90,6 +90,17 @@ def main() -> int:
     C.ok(r.status_code == 200 and r.json()["status"] == "selection", "open -> selection", r.text[:120])
     C.ok(admin.post(f"/api/backoffice/challenges/{cid}/update/", {"title": "again"}).status_code == 400, "update after open refused")
     C.ok(p0.post(f"/api/backoffice/challenges/{cid}/close/").status_code == 403, "player on backoffice -> 403")
+    C.ok(ch["selection_starts_at"].endswith(("+01:00", "+02:00")), "datetimes carry the Europe/Zagreb offset", ch["selection_starts_at"])
+
+    # admins don't play
+    r = admin.post(f"/api/challenges/{cid}/submit/", {"content_id": ais[0]["id"]})
+    C.ok(r.status_code == 403 and r.json()["message"] == "Administratori ne sudjeluju u igri.", "submit as admin -> 403", r.text[:120])
+    td = admin.get("/api/game/today/").json()
+    C.ok(td["step"] == {"key": "admin", "deadline": None}, "admin step", td["step"])
+    C.ok(admin.get(f"/api/challenges/{cid}/jury/").status_code == 403, "jury as admin -> 403")
+    up = admin.get("/api/backoffice/dashboard/").json()["upcoming"]
+    C.ok(len(up) == 7 and {"date", "challenge_id", "title", "status"} <= set(up[0]), "dashboard upcoming has 7 days", up[:1])
+    C.ok(admin.get("/api/backoffice/contents/?unused=true").status_code == 200, "contents unused filter")
 
     # selection phase
     picks_content: dict[str, int] = {}
@@ -98,6 +109,8 @@ def main() -> int:
         td = t.json()
         C.ok(t.status_code == 200 and td["challenge"]["id"] == cid and td["challenge"]["status"] == "selection", "today = new round", td.get("challenge"))
         C.ok(not leaks(td, "origin"), "today has no origin")
+        C.ok(td["step"]["key"] == "select" and td["step"]["deadline"] == td["challenge"]["selection_ends_at"], "step select", td["step"])
+        C.ok(td["challenge"]["selection_starts_at"] and "next_challenge" in td, "today has selection_starts_at + next_challenge")
         s.post("/api/analytics/events/", {"event": "app_open"})
         s.post("/api/analytics/events/", {"event": "challenge_view", "challenge_id": cid})
         o = s.get(f"/api/challenges/{cid}/options/")
@@ -110,6 +123,7 @@ def main() -> int:
         C.ok(s.post(f"/api/challenges/{cid}/submit/", {"content_id": pick}).status_code == 400, "second submit refused")
         td = s.get("/api/game/today/").json()
         C.ok(td["my_submission"]["content_id"] == pick and any(t["key"] == "select" and t["done"] for t in td["tasks"]), "today shows submission done")
+        C.ok(td["step"]["key"] == "wait_voting", "step wait_voting after submit", td["step"])
     C.ok(players[emails[1]].post(f"/api/challenges/{cid}/submit/", {"content_id": 999999}).status_code in (400, 404), "invalid content refused")
     C.ok(p0.get(f"/api/challenges/{cid}/jury/").status_code in (400, 403), "jury before voting refused")
     C.ok(p0.get(f"/api/challenges/{cid}/reveal/").status_code in (400, 403, 404), "reveal before close refused")
@@ -138,9 +152,13 @@ def main() -> int:
             non_juror_checked = True
             r2 = s.post(f"/api/challenges/{cid}/jury/vote/", {"item_id": next(iter(item_origin)), "decision": "accept"})
             C.ok(r2.status_code == 403, "non-juror vote -> 403", r2.status_code)
+            if s is not admin:
+                step = s.get("/api/game/today/").json()["step"]
+                C.ok(step["key"] == "wait_results", "step wait_results for non-juror / missed selection", step)
             continue
         body = r.json()
         C.ok(r.status_code == 200, f"juror {e} gets jury", r.text[:100])
+        C.ok(s.get("/api/game/today/").json()["step"]["key"] == "jury", "step jury before voting")
         C.ok(not leaks(body, "origin", "content_id", "title", "decision"), "jury has no origin/content ids")
         own_item = content_item.get(picks_content.get(e)) if e in picks_content else None
         ids = [i["item_id"] for i in body["items"]]
@@ -159,6 +177,7 @@ def main() -> int:
         C.ok(body["voted"] == body["total"] and all(i["my_vote"] for i in body["items"]), "jury complete")
         td = s.get("/api/game/today/").json()
         C.ok(td["is_juror"] and td["jury_progress"]["voted"] == td["jury_progress"]["total"], "today jury progress")
+        C.ok(td["step"]["key"] == "wait_results", "step wait_results after all votes", td["step"])
         C.ok(not leaks(td, "origin"), "today (voting) no origin")
         C.ok(s.get(f"/api/challenges/{cid}/reveal/").status_code in (400, 403, 404), "reveal while voting refused")
     C.ok(non_juror_checked, "had a non-juror")
@@ -183,6 +202,12 @@ def main() -> int:
     r = admin.post(f"/api/backoffice/challenges/{cid}/close/")
     C.ok(r.status_code == 200 and r.json()["status"] == "revealed", "close -> revealed", r.text[:120])
     C.ok(admin.post(f"/api/backoffice/challenges/{cid}/close/").status_code == 200, "close idempotent")
+    other_running = any(c["status"] in ("selection", "voting") for c in admin.get("/api/backoffice/challenges/").json())
+    step = next(iter(players.values())).get("/api/game/today/").json()["step"]
+    # a still-running demo round (core_seed) is "newest running" and wins over this revealed round
+    C.ok(step == {"key": "results", "deadline": None} or other_running, "step results", step)
+    board = next(iter(players.values())).get("/api/scores/leaderboard/").json()
+    C.ok(admin.me["nickname"] not in {x["nickname"] for x in board}, "admin not on the leaderboard")
     picks_item = {e: content_item[c] for e, c in picks_content.items()}
     decisions, pts = expected_points(item_origin, votes, picks_item)
     for e, s in sessions.items():
@@ -201,7 +226,7 @@ def main() -> int:
         C.ok(rv["my_points"] == exp, f"points for {e}", (rv["my_points"], exp))
         sc = s.get("/api/scores/me/").json()
         C.ok(sc["total_points"] - before[e]["total_points"] == exp["total"], "scores/me delta", (sc, before[e], exp))
-        C.ok(sc["challenges_played"] >= (0 if e == late.email else 1), "challenges_played")
+        C.ok(sc["challenges_played"] >= (0 if e in (late.email, admin.email) else 1), "challenges_played")
         s.post("/api/analytics/events/", {"event": "reveal_view", "challenge_id": cid})
     fooled = sum(1 for e in picks_item if decisions[picks_item[e]] == "accepted")
     lb = p0.get("/api/scores/leaderboard/")
@@ -216,7 +241,7 @@ def main() -> int:
     for e, s in sessions.items():
         row = by_nick.get(s.me["nickname"])
         sc = s.get("/api/scores/me/").json()
-        if e == late.email:
+        if e in (late.email, admin.email):
             C.ok(row is None and sc["rank"] is None, "non-participant not on leaderboard, rank null")
             continue
         C.ok(row is not None and row["points"] == sc["total_points"], f"leaderboard points == scores/me {e}", (row, sc))

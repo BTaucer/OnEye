@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
-import type { BoAnalytics, ExportTable } from "@/lib/types";
+import type { BoAccuracyDay, BoAnalytics, BoContentAccuracy, BoLearning, ExportTable } from "@/lib/types";
 import { LoadingScreen } from "@/components/shared/LoadingScreen";
 import { ErrorMessage } from "@/components/shared/ErrorMessage";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { fmtDayMonth } from "@/lib/time";
 import { TableWrap, td, th, pct, fmtDate, ORIGIN_LABEL } from "./helpers";
 
 type Metric = "active_users" | "submissions" | "votes";
@@ -40,13 +41,145 @@ function BarChart({ rows, metric }: { rows: BoAnalytics["participation_by_day"];
             </rect>
             {i % step === 0 && (
               <text x={x + bw / 2} y={H - 10} textAnchor="middle" fontSize="10" fill="#b6c4d8">
-                {new Date(r.date).toLocaleDateString("hr-HR", { day: "numeric", month: "numeric" })}
+                {fmtDayMonth(r.date)}
               </text>
             )}
           </g>
         );
       })}
     </svg>
+  );
+}
+
+function LearningChart({ rows }: { rows: BoAccuracyDay[] }) {
+  const W = 360;
+  const H = 200;
+  const pad = { l: 36, r: 10, t: 12, b: 28 };
+  const n = rows.length;
+  const x = (i: number) => pad.l + (n === 1 ? (W - pad.l - pad.r) / 2 : (i * (W - pad.l - pad.r)) / (n - 1));
+  const y = (v: number) => pad.t + (1 - v) * (H - pad.t - pad.b);
+  const series = [
+    { key: "jury_accuracy" as const, color: "#14b8a6", dash: undefined, mark: "●" },
+    { key: "fooled_share" as const, color: "#facc15", dash: "5 4", mark: "◆" },
+  ];
+  const step = Math.ceil(n / 6);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Linijski graf: točnost porote i udio zavaravanja po danima. Točni podaci nalaze se u tablici ispod.">
+      {[0, 0.5, 1].map((t) => (
+        <g key={t}>
+          <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="#33486a" />
+          <text x={pad.l - 6} y={y(t) + 4} textAnchor="end" fontSize="11" fill="#b6c4d8">{t * 100}%</text>
+        </g>
+      ))}
+      {series.map((s) => {
+        const pts = rows.map((r, i) => (r[s.key] == null ? null : ([x(i), y(r[s.key] as number)] as const)));
+        let d = "";
+        let pen = false;
+        pts.forEach((p) => {
+          if (!p) return void (pen = false);
+          d += `${pen ? "L" : "M"}${p[0]},${p[1]} `;
+          pen = true;
+        });
+        return (
+          <g key={s.key}>
+            <path d={d} fill="none" stroke={s.color} strokeWidth="2.5" strokeDasharray={s.dash} />
+            {pts.map((p, i) =>
+              p ? (
+                <circle key={i} cx={p[0]} cy={p[1]} r="4" fill={s.color}>
+                  <title>{`${fmtDate(rows[i].date)}: ${pct(rows[i][s.key])}`}</title>
+                </circle>
+              ) : null,
+            )}
+          </g>
+        );
+      })}
+      {rows.map((r, i) =>
+        i % step === 0 ? (
+          <text key={r.date} x={x(i)} y={H - 8} textAnchor="middle" fontSize="10" fill="#b6c4d8">{fmtDayMonth(r.date)}</text>
+        ) : null,
+      )}
+    </svg>
+  );
+}
+
+function LearningSection({ days, learning }: { days: BoAccuracyDay[]; learning: BoLearning | null | undefined }) {
+  const l = learning;
+  return (
+    <section aria-labelledby="learn" className="space-y-3">
+      <h2 id="learn" className="text-lg font-bold">Učenje kroz dane</h2>
+      {l && l.users_compared > 0 ? (
+        <p className="card">
+          <strong>{l.users_improved}</strong> od <strong>{l.users_compared}</strong> korisnika poboljšalo je točnost;
+          prosjek prvi dan <strong className="text-yellow">{pct(l.first_day_accuracy)}</strong>, zadnji dan{" "}
+          <strong className="text-yellow">{pct(l.last_day_accuracy)}</strong>.
+        </p>
+      ) : (
+        <p className="text-muted">Za usporedbu je potrebno da korisnici glasaju barem na dva različita dana.</p>
+      )}
+      {days.length === 0 ? (
+        <p className="text-muted">Još nema otkrivenih izazova.</p>
+      ) : (
+        <>
+          <div className="card">
+            <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              <li><span aria-hidden="true" className="text-teal">●━ </span>Točnost porote (puna crta)</li>
+              <li><span aria-hidden="true" className="text-yellow">◆╌ </span>Udio zavaravanja (isprekidana crta)</li>
+            </ul>
+            <LearningChart rows={days} />
+          </div>
+          <details>
+            <summary className="min-h-12 cursor-pointer py-3 font-semibold text-teal-300">Tablica podataka</summary>
+            <TableWrap label="Točnost po danima">
+              <thead>
+                <tr>
+                  <th className={th}>Datum</th>
+                  <th className={th}>Glasova</th>
+                  <th className={th}>Točnost porote</th>
+                  <th className={th}>Odabira</th>
+                  <th className={th}>Udio zavaravanja</th>
+                </tr>
+              </thead>
+              <tbody>
+                {days.map((r) => (
+                  <tr key={r.date}>
+                    <td data-label="Datum" className={td}>{fmtDate(r.date)}</td>
+                    <td data-label="Glasova" className={td}>{r.votes}</td>
+                    <td data-label="Točnost porote" className={td}>{pct(r.jury_accuracy)}</td>
+                    <td data-label="Odabira" className={td}>{r.picks}</td>
+                    <td data-label="Udio zavaravanja" className={td}>{pct(r.fooled_share)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </TableWrap>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ContentAccuracySection({ items }: { items: BoContentAccuracy[] }) {
+  return (
+    <section aria-labelledby="ca" className="space-y-3">
+      <h2 id="ca" className="text-lg font-bold">Točnost po slici</h2>
+      <p className="text-sm text-muted">Poredano od najtežih (najmanje točnih) slika.</p>
+      {items.length === 0 ? (
+        <p className="text-muted">Još nema podataka.</p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-3">
+          {items.map((m) => (
+            <li key={m.content_id} className="card flex flex-col gap-2 !p-2">
+              <img src={m.image_url} alt={`Sadržaj ${m.content_id}`} loading="lazy" className="aspect-square w-full rounded-lg object-cover" />
+              <StatusBadge tone="info" icon={m.origin === "ai" ? "AI" : "★"}>{ORIGIN_LABEL[m.origin]}</StatusBadge>
+              <p className="text-sm">
+                Točno: <strong className="text-yellow">{pct(m.correct_share)}</strong>
+              </p>
+              <p className="text-xs text-muted">Glasova: {m.votes} · krugova: {m.rounds}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -118,6 +251,8 @@ export function AnalyticsPage() {
               <Kpi label="Stavki: bez većine" value={data.items.no_majority} />
             </div>
           </section>
+
+          <LearningSection days={data.accuracy_by_day ?? []} learning={data.learning} />
 
           <section aria-labelledby="part" className="space-y-3">
             <h2 id="part" className="text-lg font-bold">Sudjelovanje po danima</h2>
@@ -208,6 +343,8 @@ export function AnalyticsPage() {
               </ul>
             )}
           </section>
+
+          <ContentAccuracySection items={data.content_accuracy ?? []} />
         </>
       ) : null}
     </div>

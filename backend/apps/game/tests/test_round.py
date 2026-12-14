@@ -238,7 +238,7 @@ def test_game_advance_catches_up_in_one_run(staff, players):
     challenge = round_to_selection(staff, ai, real)
     past = timezone.now() - timedelta(hours=3)
     Challenge.objects.filter(pk=challenge.pk).update(
-        selection_ends_at=past, voting_ends_at=past + timedelta(hours=1)
+        selection_starts_at=past - timedelta(hours=1), selection_ends_at=past, voting_ends_at=past + timedelta(hours=1)
     )
     assert len(round_advance_due(user=None)) == 2
     challenge.refresh_from_db()

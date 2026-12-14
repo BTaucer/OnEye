@@ -3,6 +3,9 @@ import { api } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { LoadingScreen } from "@/components/shared/LoadingScreen";
 import { ErrorMessage } from "@/components/shared/ErrorMessage";
+import Link from "next/link";
+import { fmtWeekdayDay } from "@/lib/time";
+import { StatusBadge } from "@/components/shared/StatusBadge";
 import { ButtonLink } from "@/components/shared/Button";
 import { ChallengeStatusBadge } from "./helpers";
 import { LifecycleButtons } from "./LifecycleButtons";
@@ -31,6 +34,36 @@ export function AdminDashboard() {
         {c && <Stat label="Odabira (prijava)" value={c.submissions} />}
         {c && <Stat label="Glasova" value={c.votes} />}
       </div>
+      <section className="card space-y-3" aria-labelledby="up">
+        <h2 id="up" className="text-lg font-bold">Sljedećih 7 dana</h2>
+        {(data.upcoming ?? []).length === 0 ? (
+          <p className="text-muted">Nema podataka o rasporedu.</p>
+        ) : (
+          <ul className="divide-y divide-navy-500">
+            {data.upcoming.map((d) => (
+              <li key={d.date} className="flex flex-col gap-1 py-3">
+                <span className="font-semibold">{fmtWeekdayDay(d.date)}</span>
+                {d.challenge_id != null ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>{d.title || "Bez naslova"}</span>
+                    {d.status && <ChallengeStatusBadge status={d.status} />}
+                  </span>
+                ) : (
+                  <span className="flex flex-wrap items-center gap-3">
+                    <StatusBadge tone="warning">Nije pripremljeno</StatusBadge>
+                    <Link
+                      href={`/admin/izazovi?datum=${d.date}`}
+                      className="inline-flex min-h-12 items-center text-teal-300 underline underline-offset-4"
+                    >
+                      Pripremi izazov
+                    </Link>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <section className="card space-y-3" aria-labelledby="cur">
         <h2 id="cur" className="text-lg font-bold">
           Trenutni izazov

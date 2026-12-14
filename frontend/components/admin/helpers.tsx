@@ -47,37 +47,11 @@ export function ErrorText({ error }: { error: unknown }) {
   );
 }
 
-export function fmtDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString("hr-HR", { dateStyle: "short", timeStyle: "short" });
-}
-export function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("hr-HR");
-}
+export { fmtDate, fmtDateTime } from "@/lib/time";
 export function pct(v: number | null | undefined): string {
   if (v === null || v === undefined) return "—";
   const p = v <= 1 ? v * 100 : v;
   return `${p.toFixed(1)} %`;
-}
-
-/** ISO (with tz) -> value for <input type=datetime-local> in local time. */
-export function isoToLocalInput(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "";
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-/** datetime-local value -> ISO with timezone (UTC, Z). */
-export function localInputToIso(v: string): string | null {
-  if (!v) return null;
-  const d = new Date(v);
-  return isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 /** Table that renders as stacked cards on the phone column (cells carry data-label). */

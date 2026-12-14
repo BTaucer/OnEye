@@ -16,15 +16,16 @@ function Inner() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (me?.has_consented) router.replace("/pocetna");
+    if (me?.has_consented) router.replace(me.is_staff ? "/admin" : "/pocetna");
   }, [me, router]);
 
   async function accept() {
     setBusy(true);
     setError(null);
     try {
-      setMe(await api.consent());
-      router.replace("/pocetna");
+      const m = await api.consent();
+      setMe(m);
+      router.replace(m.is_staff ? "/admin" : "/pocetna");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Privolu nije moguće spremiti.");
       setBusy(false);

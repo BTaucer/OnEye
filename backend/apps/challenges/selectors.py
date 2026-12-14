@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
@@ -49,9 +49,10 @@ def challenge_jury_content_list(*, user, challenge_id: int) -> ContentQuerySet:
 
 
 def challenge_due_list(*, user, now: datetime) -> ChallengeQuerySet:
-    """Running challenges whose current phase has ended."""
+    """Drafts whose selection start has passed, plus running challenges whose current phase has ended."""
     return challenge_list(user=user).filter(
-        Q(status=Challenge.Status.SELECTION, selection_ends_at__lte=now)
+        Q(status=Challenge.Status.DRAFT, selection_starts_at__lte=now)
+        | Q(status=Challenge.Status.SELECTION, selection_ends_at__lte=now)
         | Q(status=Challenge.Status.VOTING, voting_ends_at__lte=now)
     ).order_by("date", "id")
 
@@ -73,3 +74,18 @@ def submission_list(*, user, filters: dict | None = None) -> SubmissionQuerySet:
 
 def submission_find(*, user, challenge_id: int, user_id: int) -> Submission | None:
     return submission_list(user=user, filters={"challenge_id": challenge_id, "user_id": user_id}).first()
+
+
+def challenge_next_scheduled_get(*, user, now: datetime) -> Challenge | None:
+    """The next draft that is scheduled to open (soonest `selection_starts_at` after `now`)."""
+    return (
+        challenge_list(user=user, filters={"status": Challenge.Status.DRAFT})
+        .filter(selection_starts_at__gt=now)
+        .order_by("selection_starts_at", "id")
+        .first()
+    )
+
+
+def challenge_upcoming_list(*, user, first: date, last: date) -> ChallengeQuerySet:
+    """Challenges dated from `first` to `last` inclusive."""
+    return challenge_list(user=user).filter(date__gte=first, date__lte=last)

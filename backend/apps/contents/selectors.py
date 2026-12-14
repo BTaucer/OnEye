@@ -14,7 +14,10 @@ def content_list(*, user, filters: dict | None = None) -> ContentQuerySet:
 
 
 def content_list_with_usage(*, user, filters: dict | None = None) -> ContentQuerySet:
-    return content_list(user=user, filters=filters).with_usage()
+    qs = content_list(user=user, filters=filters).with_usage()
+    if (filters or {}).get("unused"):
+        qs = qs.filter(used_in_count=0)
+    return qs
 
 
 def content_get(*, user, content_id: int, for_update: bool = False) -> Content:

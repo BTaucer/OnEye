@@ -17,7 +17,7 @@ def contents_make(staff, *, ai: int = 3, real: int = 2) -> tuple[list, list]:
     return ai_contents, real_contents
 
 
-def challenge_make(staff, ai, real, *, day: date | None = None, jury_size: int = 5) -> Challenge:
+def challenge_make(staff, ai, real, *, day: date | None = None, jury_size: int | None = 5) -> Challenge:
     now = timezone.now()
     return challenge_create(
         user=staff,
@@ -26,6 +26,7 @@ def challenge_make(staff, ai, real, *, day: date | None = None, jury_size: int =
             "title": "Dnevni izazov",
             "ai_option_ids": [c.id for c in ai],
             "real_content_ids": [c.id for c in real],
+            "selection_starts_at": now - timedelta(hours=1),
             "selection_ends_at": now + timedelta(hours=1),
             "voting_ends_at": now + timedelta(hours=2),
             "jury_size": jury_size,

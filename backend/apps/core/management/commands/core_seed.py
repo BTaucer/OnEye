@@ -1,6 +1,7 @@
-"""Seed demo data: staff user, consented players, AI/real placeholder images and today's round in `selection`.
+"""Seed demo data: staff user, consented players, AI/real placeholder images, today's round in `selection`
+and drafts for the next 2 days (08:00 / 16:00 / 21:00, 4 AI + 4 real images each).
 
-Idempotent: users and images are reused (matched by e-mail / seed title); today's round is created only if
+Idempotent: users and images are reused (matched by e-mail / seed title); today's round and the drafts are created only if
 missing. `--reset-round` deletes today's round (and everything hanging off it) and creates a fresh one.
 """
 
@@ -25,8 +26,10 @@ from apps.users.services import user_consent_give, user_create, user_make_staff
 
 ADMIN_EMAIL = "admin@oneye.local"
 PLAYER_COUNT = 8
-AI_COUNT = 8
-REAL_COUNT = 6
+AI_COUNT = 12  # 4 per day: today and the next 2 days
+REAL_COUNT = 12
+PER_DAY = 4
+DRAFT_DAYS = 2
 SIZE = (768, 768)
 
 
@@ -61,7 +64,7 @@ def _image_generate(*, seed: int) -> bytes:
 
 
 class Command(BaseCommand):
-    help = "Seed demo users, placeholder images and today's challenge (status: selection)."
+    help = "Seed demo users, placeholder images, today's challenge (selection) and drafts for the next 2 days."
 
     def add_arguments(self, parser) -> None:
         parser.add_argument("--reset-round", action="store_true", help="Delete today's round and create a fresh one.")
@@ -111,22 +114,48 @@ class Command(BaseCommand):
             current = None
         if current is not None:
             self.stdout.write(f"Round for {today} already exists (status {current.status}); use --reset-round to recreate.")
+        else:
+            now = timezone.now()
+            end_of_day = timezone.make_aware(datetime.combine(today, time(23, 59)))
+            selection_ends = max(end_of_day - timedelta(hours=3), now + timedelta(hours=2))
+            voting_ends = max(end_of_day, selection_ends + timedelta(hours=2))
+            challenge = challenge_create(
+                user=admin,
+                data={
+                    "date": today,
+                    "title": f"Dnevni izazov {today:%d.%m.%Y.}",
+                    "ai_option_ids": ai_ids[:PER_DAY],
+                    "real_content_ids": real_ids[:PER_DAY],
+                    "selection_starts_at": now - timedelta(minutes=1),
+                    "selection_ends_at": selection_ends,
+                    "voting_ends_at": voting_ends,
+                    "jury_size": None,
+                },
+            )
+            round_open(user=admin, challenge_id=challenge.id)
+            self.stdout.write(self.style.SUCCESS(f"Round {challenge.id} ({today}) is open for selection until {selection_ends:%H:%M}."))
+        for offset in range(1, DRAFT_DAYS + 1):
+            self._draft_ensure(admin=admin, day=today + timedelta(days=offset), ai_ids=ai_ids, real_ids=real_ids, offset=offset)
+
+    def _draft_ensure(self, *, admin, day, ai_ids: list[int], real_ids: list[int], offset: int) -> None:
+        if challenge_list(user=None).filter(date=day).exists():
             return
-        now = timezone.now()
-        end_of_day = timezone.make_aware(datetime.combine(today, time(23, 59)))
-        selection_ends = max(end_of_day - timedelta(hours=3), now + timedelta(hours=2))
-        voting_ends = max(end_of_day, selection_ends + timedelta(hours=2))
+        first, last = offset * PER_DAY, (offset + 1) * PER_DAY
+
+        def at(hour: int) -> datetime:
+            return timezone.make_aware(datetime.combine(day, time(hour)))
+
         challenge = challenge_create(
             user=admin,
             data={
-                "date": today,
-                "title": f"Dnevni izazov {today:%d.%m.%Y.}",
-                "ai_option_ids": ai_ids[:5],
-                "real_content_ids": real_ids[:4],
-                "selection_ends_at": selection_ends,
-                "voting_ends_at": voting_ends,
-                "jury_size": 5,
+                "date": day,
+                "title": f"Dnevni izazov {day:%d.%m.%Y.}",
+                "ai_option_ids": ai_ids[first:last],
+                "real_content_ids": real_ids[first:last],
+                "selection_starts_at": at(8),
+                "selection_ends_at": at(16),
+                "voting_ends_at": at(21),
+                "jury_size": None,
             },
         )
-        round_open(user=admin, challenge_id=challenge.id)
-        self.stdout.write(self.style.SUCCESS(f"Round {challenge.id} ({today}) is open for selection until {selection_ends:%H:%M}."))
+        self.stdout.write(f"Draft {challenge.id} ({day}) scheduled: 08:00 / 16:00 / 21:00.")
