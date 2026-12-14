@@ -1,0 +1,63 @@
+"use client";
+import { api } from "@/lib/api";
+import { useApi } from "@/lib/use-api";
+import { LoadingScreen } from "@/components/shared/LoadingScreen";
+import { ErrorMessage } from "@/components/shared/ErrorMessage";
+import { ButtonLink } from "@/components/shared/Button";
+import { ChallengeStatusBadge } from "./helpers";
+import { LifecycleButtons } from "./LifecycleButtons";
+
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="card">
+      <p className="text-sm text-muted">{label}</p>
+      <p className="mt-1 text-3xl font-bold text-yellow">{value}</p>
+    </div>
+  );
+}
+
+export function AdminDashboard() {
+  const { data, error, loading, reload } = useApi(() => api.bo.dashboard(), []);
+  if (loading && !data) return <LoadingScreen fullScreen={false} />;
+  if (error && !data) return <ErrorMessage error={error} onRetry={reload} />;
+  if (!data) return null;
+  const c = data.challenge;
+  return (
+    <div className="space-y-6">
+      <h1 className="text-2xl font-bold">Pregled</h1>
+      <div className="grid grid-cols-2 gap-3">
+        <Stat label="Korisnika ukupno" value={data.users_total} />
+        <Stat label="Aktivnih (7 dana)" value={data.users_active_7d} />
+        {c && <Stat label="Odabira (prijava)" value={c.submissions} />}
+        {c && <Stat label="Glasova" value={c.votes} />}
+      </div>
+      <section className="card space-y-3" aria-labelledby="cur">
+        <h2 id="cur" className="text-lg font-bold">
+          Trenutni izazov
+        </h2>
+        {!c ? (
+          <>
+            <p className="text-muted">Trenutno nema aktivnog izazova.</p>
+            <ButtonLink href="/admin/izazovi">Izradi izazov</ButtonLink>
+          </>
+        ) : (
+          <>
+            <p className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold">{c.title}</span>
+              <ChallengeStatusBadge status={c.status} />
+            </p>
+            <p>
+              Porotnici koji su završili: <strong>{c.jurors_done}</strong> / {c.jurors_total}
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <LifecycleButtons id={c.id} status={c.status} onDone={reload} />
+              <ButtonLink href="/admin/izazovi" variant="secondary">
+                Upravljanje izazovima
+              </ButtonLink>
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,57 @@
+from rest_framework import serializers
+
+from apps.challenges.serializers import SubmissionOutputSerializer
+
+
+class TodayChallengeSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    date = serializers.DateField()
+    title = serializers.CharField()
+    status = serializers.CharField()
+    selection_ends_at = serializers.DateTimeField()
+    voting_ends_at = serializers.DateTimeField()
+
+
+class TodayOutputSerializer(serializers.Serializer):
+    challenge = TodayChallengeSerializer(allow_null=True)
+    my_submission = SubmissionOutputSerializer(allow_null=True)
+    is_juror = serializers.BooleanField()
+    jury_progress = serializers.DictField(allow_null=True)
+    tasks = serializers.ListField(child=serializers.DictField())
+    total_points = serializers.IntegerField()
+    rank = serializers.IntegerField(allow_null=True)
+    leaderboard_top = serializers.SerializerMethodField()
+    last_revealed_challenge_id = serializers.IntegerField(allow_null=True)
+
+    def get_leaderboard_top(self, today: dict) -> list[dict]:
+        user_id = self.context["user_id"]
+        return [
+            {"rank": row.rank, "nickname": row.nickname, "points": row.points, "is_me": row.pk == user_id}
+            for row in today["leaderboard_top"]
+        ]
+
+
+class RevealItemSerializer(serializers.Serializer):
+    item_id = serializers.IntegerField(source="id")
+    image_url = serializers.SerializerMethodField()
+    origin = serializers.CharField(source="content.origin")
+    decision = serializers.CharField()
+    accept_count = serializers.IntegerField()
+    reject_count = serializers.IntegerField()
+    my_vote = serializers.CharField(allow_null=True)
+    my_vote_correct = serializers.BooleanField(allow_null=True)
+    i_submitted = serializers.BooleanField()
+    submitted_by_count = serializers.IntegerField()
+
+    def get_image_url(self, item) -> str:
+        return item.content.image.url
+
+
+class RevealOutputSerializer(serializers.Serializer):
+    challenge = serializers.SerializerMethodField()
+    items = RevealItemSerializer(many=True)
+    my_points = serializers.DictField()
+
+    def get_challenge(self, reveal: dict) -> dict:
+        challenge = reveal["challenge"]
+        return {"id": challenge.id, "date": challenge.date, "title": challenge.title}
