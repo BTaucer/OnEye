@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from apps.juries.models import JuryItem, JuryMember, Vote
+from apps.juries.models import JuryItem, Vote
 
 
 class ReadOnlyScopedAdmin(admin.ModelAdmin):
@@ -22,11 +22,6 @@ class ReadOnlyScopedAdmin(admin.ModelAdmin):
 @admin.register(JuryItem)
 class JuryItemAdmin(ReadOnlyScopedAdmin):
     list_display = ["id", "challenge", "content", "position", "accept_count", "reject_count", "decision"]
-
-
-@admin.register(JuryMember)
-class JuryMemberAdmin(ReadOnlyScopedAdmin):
-    list_display = ["id", "challenge", "user"]
 
 
 @admin.register(Vote)

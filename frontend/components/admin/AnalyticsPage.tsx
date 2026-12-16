@@ -64,7 +64,7 @@ function LearningChart({ rows }: { rows: BoAccuracyDay[] }) {
   ];
   const step = Math.ceil(n / 6);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Linijski graf: točnost porote i udio zavaravanja po danima. Točni podaci nalaze se u tablici ispod.">
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Linijski graf: točnost ocjena i udio zavaravanja po danima. Točni podaci nalaze se u tablici ispod.">
       {[0, 0.5, 1].map((t) => (
         <g key={t}>
           <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="#33486a" />
@@ -122,7 +122,7 @@ function LearningSection({ days, learning }: { days: BoAccuracyDay[]; learning: 
         <>
           <div className="card">
             <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              <li><span aria-hidden="true" className="text-teal">●━ </span>Točnost porote (puna crta)</li>
+              <li><span aria-hidden="true" className="text-teal">●━ </span>Točnost ocjena (puna crta)</li>
               <li><span aria-hidden="true" className="text-yellow">◆╌ </span>Udio zavaravanja (isprekidana crta)</li>
             </ul>
             <LearningChart rows={days} />
@@ -134,7 +134,7 @@ function LearningSection({ days, learning }: { days: BoAccuracyDay[]; learning: 
                 <tr>
                   <th className={th}>Datum</th>
                   <th className={th}>Glasova</th>
-                  <th className={th}>Točnost porote</th>
+                  <th className={th}>Točnost ocjena</th>
                   <th className={th}>Odabira</th>
                   <th className={th}>Udio zavaravanja</th>
                 </tr>
@@ -144,7 +144,7 @@ function LearningSection({ days, learning }: { days: BoAccuracyDay[]; learning: 
                   <tr key={r.date}>
                     <td data-label="Datum" className={td}>{fmtDate(r.date)}</td>
                     <td data-label="Glasova" className={td}>{r.votes}</td>
-                    <td data-label="Točnost porote" className={td}>{pct(r.jury_accuracy)}</td>
+                    <td data-label="Točnost ocjena" className={td}>{pct(r.jury_accuracy)}</td>
                     <td data-label="Odabira" className={td}>{r.picks}</td>
                     <td data-label="Udio zavaravanja" className={td}>{pct(r.fooled_share)}</td>
                   </tr>
@@ -245,7 +245,7 @@ export function AnalyticsPage() {
               <Kpi label="Točnost detekcije (ukupno)" value={pct(data.detection_accuracy.overall)} />
               <Kpi label="AI slike" value={pct(data.detection_accuracy.ai)} />
               <Kpi label="Stvarne slike" value={pct(data.detection_accuracy.real)} />
-              <Kpi label="Slaganje porotnika" value={pct(data.juror_agreement)} />
+              <Kpi label="Slaganje igrača" value={pct(data.juror_agreement)} />
               <Kpi label="Stavki: točno" value={data.items.correct} />
               <Kpi label="Stavki: netočno" value={data.items.incorrect} />
               <Kpi label="Stavki: bez većine" value={data.items.no_majority} />

@@ -10,18 +10,13 @@ const STEPS: Partial<
   Record<ChallengeStatus, { label: string; text: string; run: (id: number) => Promise<unknown> }>
 > = {
   draft: {
-    label: "Pokreni odabir",
-    text: "Igrači će odmah vidjeti AI slike i moći birati. Izazov se više neće moći uređivati.",
+    label: "Otvori izazov",
+    text: "Igrači će odmah moći igrati. Izazov se više neće moći uređivati.",
     run: (id) => api.bo.openChallenge(id),
   },
-  selection: {
-    label: "Pokreni glasanje",
-    text: "Odabir se zatvara, sastavlja se i miješa skup za žiri te se automatski dodjeljuje žiri. Ovo se ne može poništiti.",
-    run: (id) => api.bo.startVoting(id),
-  },
-  voting: {
-    label: "Zaključi krug",
-    text: "Glasanje se zatvara, boduje se i otkriva podrijetlo slika. Ovo se ne može poništiti.",
+  open: {
+    label: "Zaključi izazov",
+    text: "Igra se zatvara, boduje se i otkriva podrijetlo slika. Ovo se ne može poništiti.",
     run: (id) => api.bo.closeChallenge(id),
   },
 };
@@ -40,7 +35,7 @@ export function LifecycleButtons({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  if (!step) return <p className="text-muted">Krug je zaključen, nema daljnjih radnji.</p>;
+  if (!step) return <p className="text-muted">Izazov je zaključen, nema daljnjih radnji.</p>;
 
   async function confirm() {
     setBusy(true);

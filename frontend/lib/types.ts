@@ -16,7 +16,7 @@ export type AuthConfig = {
 
 export type AnalyticsEvent = "app_open" | "challenge_view" | "reveal_view" | "rules_view";
 
-export type ChallengeStatus = "draft" | "selection" | "voting" | "revealed";
+export type ChallengeStatus = "draft" | "open" | "revealed";
 export type Origin = "ai" | "real";
 export type VoteDecision = "accept" | "reject";
 export type ItemDecision = "pending" | "accepted" | "rejected" | "no_majority";
@@ -28,31 +28,21 @@ export type TodayChallenge = {
   date: string;
   title: string;
   status: ChallengeStatus;
-  selection_starts_at: string | null;
-  selection_ends_at: string | null;
-  voting_ends_at: string | null;
+  opens_at: string;
+  closes_at: string;
 };
 
-export type StepKey =
-  | "no_challenge"
-  | "upcoming"
-  | "select"
-  | "wait_voting"
-  | "jury"
-  | "wait_results"
-  | "results"
-  | "admin";
+export type StepKey = "no_challenge" | "upcoming" | "vote" | "pick" | "done" | "results" | "admin";
 export type TodayStep = { key: StepKey; deadline: string | null };
-export type NextChallenge = { date: string; title: string; selection_starts_at: string | null };
+export type NextChallenge = { date: string; title: string; opens_at: string | null };
 
 export type LeaderboardTopEntry = { rank: number; nickname: string; points: number; is_me: boolean };
 
 export type Today = {
   challenge: TodayChallenge | null;
   my_submission: Submission | null;
-  is_juror: boolean;
-  jury_progress: { voted: number; total: number } | null;
-  tasks: { key: "select" | "jury"; label: string; done: boolean }[];
+  /** Null unless a round is open and the user is a player. */
+  progress: { voted: number; total: number } | null;
   total_points: number;
   rank: number | null;
   leaderboard_top: LeaderboardTopEntry[];
@@ -65,6 +55,16 @@ export type ChallengeOption = { id: number; image_url: string };
 
 export type JuryItemView = { item_id: number; image_url: string; my_vote: VoteDecision | null };
 export type Jury = { items: JuryItemView[]; voted: number; total: number };
+
+export type MyResultItem = {
+  item_id: number;
+  image_url: string;
+  origin: Origin;
+  my_vote: VoteDecision | null;
+  my_vote_correct: boolean | null;
+  i_submitted: boolean;
+};
+export type MyResult = { items: MyResultItem[]; correct: number; total: number };
 
 export type RevealItem = {
   item_id: number;
@@ -96,6 +96,18 @@ export type LeaderboardEntry = {
   is_me: boolean;
 };
 
+/** Monthly board. `month` is `YYYY-MM`; `is_previous_month` = shown until the month has its first revealed round. */
+export type MonthlyLeaderboard = { month: string; is_previous_month: boolean; rows: LeaderboardEntry[] };
+
+export type DailyLeaderboardRow = { rank: number; nickname: string; points: number; is_me: boolean };
+/** Live daily board. `challenge_id` null = no open round. `rows` is empty until `finished` >= `required`. */
+export type DailyLeaderboard = {
+  challenge_id: number | null;
+  finished: number;
+  required: number;
+  rows: DailyLeaderboardRow[];
+};
+
 export type MyScore = {
   total_points: number;
   rank: number | null;
@@ -114,6 +126,8 @@ export type BoContent = {
   is_removed: boolean;
   created_at: string;
   used_in_count: number;
+  /** Used in the current image cycle. */
+  served: boolean;
 };
 export type BoContentUpload = { image: File; origin: Origin; title: string; category: string };
 export type BoContentUpdate = { title: string; category: string; origin: Origin };
@@ -142,6 +156,8 @@ export type BoReport = {
   [key: string]: unknown;
 };
 
+export type BoRemoveAllResult = { removed: number; drafts_deleted: number };
+
 export type BoDashboard = {
   users_total: number;
   users_active_7d: number;
@@ -154,6 +170,8 @@ export type BoDashboard = {
     jurors_done: number;
     jurors_total: number;
   };
+  /** `ai`/`real` = left in this cycle, `*_total` = all non-removed, `days` = full days left in this cycle. */
+  pool: { ai: number; real: number; ai_total: number; real_total: number; days: number };
   upcoming: BoUpcomingDay[];
 };
 export type BoUpcomingDay = {
@@ -161,6 +179,8 @@ export type BoUpcomingDay = {
   challenge_id: number | null;
   title: string | null;
   status: ChallengeStatus | null;
+  /** No challenge yet, and both totals are at least 4. */
+  auto: boolean;
 };
 
 export type BoChallengeRow = {
@@ -178,10 +198,8 @@ export type BoChallengeDetail = {
   date: string;
   title: string;
   status: ChallengeStatus;
-  selection_starts_at: string | null;
-  selection_ends_at: string | null;
-  voting_ends_at: string | null;
-  jury_size: number | null;
+  opens_at: string;
+  closes_at: string;
   ai_option_ids: number[];
   real_content_ids: number[];
   submissions: number;
@@ -195,10 +213,6 @@ export type BoChallengeInput = {
   title: string;
   ai_option_ids: number[];
   real_content_ids: number[];
-  selection_starts_at: string | null;
-  selection_ends_at: string | null;
-  voting_ends_at: string | null;
-  jury_size: number | null;
 };
 
 export type BoAccuracyDay = {

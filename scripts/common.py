@@ -3,13 +3,25 @@
 import io
 import os
 import random
+import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 
 import requests
 from PIL import Image, ImageDraw
 
-BASE = os.environ.get("BASE_URL", "http://localhost:3000")
+
+
+def require_env(name: str) -> str:
+    """The value of a required environment variable; exits with a short message when it is missing."""
+    value = os.environ.get(name, "").strip()
+    if not value:
+        sys.exit(f"{name} is not set. Set it explicitly (no default), so the scripts never hit the wrong stack.")
+    return value
+
+
+BASE = require_env("BASE_URL")
 
 
 class Failure(AssertionError):
@@ -105,29 +117,34 @@ def upload_content(admin: Sess, origin: str, title: str, seed: int) -> dict:
     return r.json()
 
 
-def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat()
-
-
 def next_free_date(admin: Sess) -> datetime:
+    """A day after every existing round (and after today), so a test round never clashes with the scheduler's days."""
     rows = admin.get("/api/backoffice/challenges/").json()
     last = max((datetime.strptime(r["date"], "%Y-%m-%d") for r in rows), default=datetime.now())
     return max(last + timedelta(days=1), datetime.now() + timedelta(days=1))
 
 
-def challenge_create(admin: Sess, date: datetime, ai_ids: list[int], real_ids: list[int], jury_size: int,
-                     sel_in: float = 3600, vote_in: float = 7200) -> dict:
-    now = datetime.now(timezone.utc)
+def challenge_create(admin: Sess, date: datetime, ai_ids: list[int], real_ids: list[int], **extra) -> dict:
+    """A draft for `date` from the given images. Times default to the whole day; pass opens_at/closes_at to override."""
     r = admin.post("/api/backoffice/challenges/create/", {
         "date": date.strftime("%Y-%m-%d"), "title": f"QA {date:%Y-%m-%d}",
-        "ai_option_ids": ai_ids, "real_content_ids": real_ids, "jury_size": jury_size,
-        # start in the future so the scheduler's game_advance does not open the draft before the script does
-        "selection_starts_at": iso(now + timedelta(seconds=sel_in / 2)),
-        "selection_ends_at": iso(now + timedelta(seconds=sel_in)), "voting_ends_at": iso(now + timedelta(seconds=vote_in)),
+        "ai_option_ids": ai_ids, "real_content_ids": real_ids, **extra,
     })
     if r.status_code != 201:
         raise Failure(f"challenge create failed {r.status_code} {r.text[:300]}")
     return r.json()
+
+
+def iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def compose_exec(*args: str, root: str) -> subprocess.CompletedProcess:
+    """Run a command in the backend container of the compose project in COMPOSE_PROJECT_NAME (required)."""
+    project = require_env("COMPOSE_PROJECT_NAME")
+    return subprocess.run(
+        ["docker", "compose", "-p", project, "exec", "-T", "backend", *args], cwd=root, capture_output=True, text=True
+    )
 
 
 def decide(accept: int, reject: int) -> str:
@@ -141,7 +158,8 @@ def decide(accept: int, reject: int) -> str:
 def expected_points(items: dict[int, str], votes: dict[str, dict[int, str]], picks: dict[str, int]) -> tuple[dict, dict]:
     """items: item_id -> origin. votes: email -> {item_id: accept|reject}. picks: email -> item_id picked.
 
-    Returns (decisions per item, points per email {player, juror}) by the PLAN rules."""
+    Everyone who voted counts, finished or not. Returns (decisions per item, points per email {player, juror, total})
+    by the PLAN rules."""
     counts = {i: [0, 0] for i in items}
     for v in votes.values():
         for i, d in v.items():
@@ -168,3 +186,26 @@ def wait_until(fn, timeout: float = 60, every: float = 1.0):
             return v
         time.sleep(every)
     return None
+
+
+def judge_all(sess: Sess, cid: int, rng: random.Random, only: int | None = None) -> dict[int, str]:
+    """Vote on the images of round `cid` in server order (all of them, or the first `only`). Returns item_id -> decision."""
+    items = sess.get(f"/api/challenges/{cid}/jury/").json()["items"]
+    mine: dict[int, str] = {}
+    for it in items[:only]:
+        d = rng.choice(["accept", "reject"])
+        r = sess.post(f"/api/challenges/{cid}/jury/vote/", {"item_id": it["item_id"], "decision": d, "confidence": rng.choice([1, 2, 3, None])})
+        if r.status_code != 201:
+            raise Failure(f"vote failed {r.status_code} {r.text[:200]}")
+        mine[it["item_id"]] = d
+    return mine
+
+
+def pick_random(sess: Sess, cid: int, rng: random.Random) -> int:
+    """Pick one AI image after judging; returns the content id."""
+    options = sess.get(f"/api/challenges/{cid}/options/").json()
+    pick = rng.choice(options)["id"]
+    r = sess.post(f"/api/challenges/{cid}/submit/", {"content_id": pick})
+    if r.status_code != 201:
+        raise Failure(f"submit failed {r.status_code} {r.text[:200]}")
+    return pick

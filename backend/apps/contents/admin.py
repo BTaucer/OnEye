@@ -21,7 +21,7 @@ class ReadOnlyScopedAdmin(admin.ModelAdmin):
 
 @admin.register(Content)
 class ContentAdmin(ReadOnlyScopedAdmin):
-    list_display = ["id", "title", "origin", "category", "is_removed", "created_at"]
+    list_display = ["id", "title", "origin", "category", "is_removed", "served", "created_at"]
 
 
 @admin.register(Report)

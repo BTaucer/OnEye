@@ -7,6 +7,7 @@ from apps.backoffice.permissions import IsStaff
 from apps.contents.models import Content
 from apps.contents.selectors import content_list_with_usage
 from apps.contents.services import content_create, content_remove, content_update
+from apps.game.services import content_pool_clear
 
 
 class ContentOutputSerializer(serializers.Serializer):
@@ -16,6 +17,7 @@ class ContentOutputSerializer(serializers.Serializer):
     title = serializers.CharField()
     category = serializers.CharField()
     is_removed = serializers.BooleanField()
+    served = serializers.BooleanField()
     created_at = serializers.DateTimeField()
     used_in_count = serializers.IntegerField(default=0)
 
@@ -76,3 +78,12 @@ class ContentRemoveApi(APIView):
     def post(self, request, content_id: int):
         content = content_remove(user=request.user, content_id=content_id)
         return Response(ContentOutputSerializer(content).data)
+
+
+class ContentRemoveAllApi(APIView):
+    """Going live: remove every image and the untouched drafts (open and revealed rounds stay)."""
+
+    permission_classes = [IsStaff]
+
+    def post(self, request):
+        return Response(content_pool_clear(user=request.user))

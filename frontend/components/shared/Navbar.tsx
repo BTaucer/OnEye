@@ -29,7 +29,7 @@ function NavbarInner() {
   if (!me) return null;
   const items = me.is_staff ? adminTabs : tabs;
   const stepKey = today?.data?.step?.key;
-  const pending = !me.is_staff && (stepKey === "select" || stepKey === "jury");
+  const pending = !me.is_staff && (stepKey === "vote" || stepKey === "pick");
   return (
     <>
       <header className="flex h-14 items-center border-b border-navy-500 bg-navy px-4">
@@ -65,7 +65,7 @@ function NavbarInner() {
                   </span>
                   {t.href === "/pocetna" && pending && (
                     <span className="sr-only">
-                      {stepKey === "jury" ? "Čeka te glasanje u poroti" : "Čeka te odabir slike"}
+                      {stepKey === "vote" ? "Čeka te ocjenjivanje slika" : "Čeka te odabir slike"}
                     </span>
                   )}
                 </Link>

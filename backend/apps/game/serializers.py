@@ -8,9 +8,13 @@ class TodayChallengeSerializer(serializers.Serializer):
     date = serializers.DateField()
     title = serializers.CharField()
     status = serializers.CharField()
-    selection_starts_at = serializers.DateTimeField()
-    selection_ends_at = serializers.DateTimeField()
-    voting_ends_at = serializers.DateTimeField()
+    opens_at = serializers.DateTimeField()
+    closes_at = serializers.DateTimeField()
+
+
+class TodayProgressSerializer(serializers.Serializer):
+    voted = serializers.IntegerField()
+    total = serializers.IntegerField()
 
 
 class TodayStepSerializer(serializers.Serializer):
@@ -21,15 +25,13 @@ class TodayStepSerializer(serializers.Serializer):
 class TodayNextChallengeSerializer(serializers.Serializer):
     date = serializers.DateField()
     title = serializers.CharField()
-    selection_starts_at = serializers.DateTimeField()
+    opens_at = serializers.DateTimeField()
 
 
 class TodayOutputSerializer(serializers.Serializer):
     challenge = TodayChallengeSerializer(allow_null=True)
     my_submission = SubmissionOutputSerializer(allow_null=True)
-    is_juror = serializers.BooleanField()
-    jury_progress = serializers.DictField(allow_null=True)
-    tasks = serializers.ListField(child=serializers.DictField())
+    progress = TodayProgressSerializer(allow_null=True)
     step = TodayStepSerializer()
     next_challenge = TodayNextChallengeSerializer(allow_null=True)
     total_points = serializers.IntegerField()
@@ -69,3 +71,21 @@ class RevealOutputSerializer(serializers.Serializer):
     def get_challenge(self, reveal: dict) -> dict:
         challenge = reveal["challenge"]
         return {"id": challenge.id, "date": challenge.date, "title": challenge.title}
+
+
+class MyResultItemSerializer(serializers.Serializer):
+    item_id = serializers.IntegerField(source="id")
+    image_url = serializers.SerializerMethodField()
+    origin = serializers.CharField(source="content.origin")
+    my_vote = serializers.CharField()
+    my_vote_correct = serializers.BooleanField()
+    i_submitted = serializers.BooleanField()
+
+    def get_image_url(self, item) -> str:
+        return item.content.image.url
+
+
+class MyResultOutputSerializer(serializers.Serializer):
+    items = MyResultItemSerializer(many=True)
+    correct = serializers.IntegerField()
+    total = serializers.IntegerField()

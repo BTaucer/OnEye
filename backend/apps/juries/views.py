@@ -3,13 +3,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.juries.models import Vote
-from apps.juries.selectors import jury_item_list_for_juror, jury_progress_get
+from apps.juries.selectors import jury_item_list_for_player, jury_progress_get
 from apps.juries.services import jury_item_report, vote_create
 from apps.users.permissions import IsConsented
 
 
 class JuryItemOutputSerializer(serializers.Serializer):
-    """No content id and no origin: only what a juror needs to judge the image."""
+    """No content id and no origin: only what a player needs to judge the image."""
 
     item_id = serializers.IntegerField(source="id")
     image_url = serializers.SerializerMethodField()
@@ -23,10 +23,10 @@ class JuryListApi(APIView):
     permission_classes = [IsConsented]
 
     def get(self, request, challenge_id: int):
-        items = jury_item_list_for_juror(user=request.user, challenge_id=challenge_id)
+        items = jury_item_list_for_player(user=request.user, challenge_id=challenge_id)
         data = JuryItemOutputSerializer(items, many=True).data
         progress = jury_progress_get(user=request.user, challenge_id=challenge_id)
-        return Response({"items": data, **progress})
+        return Response({"items": data, "voted": progress["voted"], "total": progress["total"]})
 
 
 class JuryVoteApi(APIView):

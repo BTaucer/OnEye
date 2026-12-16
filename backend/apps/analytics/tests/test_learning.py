@@ -19,9 +19,8 @@ def _day(day: date, *, ai_decision: str, status: str = "revealed") -> tuple[Jury
         date=day,
         title="t",
         status=status,
-        selection_starts_at=now - timedelta(hours=3),
-        selection_ends_at=now - timedelta(hours=2),
-        voting_ends_at=now - timedelta(hours=1),
+        opens_at=now - timedelta(hours=3),
+        closes_at=now - timedelta(hours=1),
     )
     ai = Content.objects.create(image=f"contents/ai{day}.webp", origin="ai")
     real = Content.objects.create(image=f"contents/real{day}.webp", origin="real")
@@ -64,8 +63,8 @@ def scenario(make_user, staff):
     for user in (a, c):
         _pick(user, ai2)
     _pick(b, ai3)
-    # a round still in voting is excluded entirely
-    open_ai, open_real = _day(date(2026, 12, 13), ai_decision="pending", status="voting")
+    # a round still open is excluded entirely
+    open_ai, open_real = _day(date(2026, 12, 13), ai_decision="pending", status="open")
     _vote(a, open_ai, "reject")
     return {"ai": (ai1, ai2, ai3), "real": (real1, real2, real3), "users": (a, b, c)}
 
@@ -112,7 +111,7 @@ def test_content_accuracy_hardest_first(staff, scenario):
     assert [r["rounds"] for r in rows] == [1] * 6
     # majority decision correct: accepted AI is wrong, accepted real / rejected AI are right
     assert [r["decision_correct_count"] for r in rows] == [0, 1, 1, 1, 1, 1]
-    assert rows[0]["origin"] == "ai" and rows[0]["image_url"].endswith(f"ai2026-12-10.webp")
+    assert rows[0]["origin"] == "ai" and rows[0]["image_url"].endswith("ai2026-12-10.webp")
     assert set(rows[0]) == {"content_id", "image_url", "origin", "votes", "correct_share", "decision_correct_count", "rounds"}
 
 

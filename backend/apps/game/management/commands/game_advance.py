@@ -5,7 +5,7 @@ from apps.game.services import round_advance_due
 
 
 class Command(BaseCommand):
-    help = "Advance challenges whose selection or voting time has ended."
+    help = "Prepare today's and tomorrow's challenge from the image pool and advance challenges that are due."
 
     def handle(self, *args, **options) -> None:
         try:

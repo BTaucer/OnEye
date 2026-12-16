@@ -10,8 +10,8 @@ export default function LandingPage() {
       <Logo size={112} />
       <h1 className="text-4xl font-bold tracking-tight">OnEye</h1>
       <p className="max-w-md text-lg leading-relaxed">
-        Svaki dan odaberi sliku koja će, po tvom mišljenju, najbolje zavarati druge, a zatim u poroti
-        procijeni što bi smjelo proći u društveni feed, a što ne. Tko najbolje prepoznaje umjetno
+        Svaki dan, kad ti odgovara, procijeni što bi smjelo proći u društveni feed, a što ne, pa odaberi
+        AI sliku koja će po tvom mišljenju najbolje zavarati druge. Tko najbolje prepoznaje umjetno
         generirane objave?
       </p>
       <div className="flex w-full max-w-sm flex-col gap-3">

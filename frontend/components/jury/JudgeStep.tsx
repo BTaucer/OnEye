@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { VoteDecision } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
@@ -10,30 +10,47 @@ import { Modal } from "@/components/shared/Modal";
 import { ImageVotingCard } from "./ImageVotingCard";
 import { VotingProgress } from "./VotingProgress";
 
-function Notice({ text }: { text: string }) {
-  return (
-    <div className="card flex flex-col gap-3">
-      <p>{text}</p>
-      <ButtonLink href="/pocetna">Natrag na početnu</ButtonLink>
-    </div>
-  );
-}
-
-function Voting({ challengeId }: { challengeId: number }) {
+/** Judge every image of the round. Calls `onAllJudged` once the server has stored the last vote. */
+export function JudgeStep({ challengeId, onAllJudged }: { challengeId: number; onAllJudged: () => Promise<void> }) {
   const { data, error, loading, reload } = useApi(() => api.jury(challengeId), [challengeId]);
   const [voted, setVoted] = useState<Record<number, VoteDecision>>({});
   const [sending, setSending] = useState(false);
   const [voteError, setVoteError] = useState<string | null>(null);
   const [announce, setAnnounce] = useState("");
+  const [closed, setClosed] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [reason, setReason] = useState("");
   const [reportMsg, setReportMsg] = useState<string | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
+  const [advancing, setAdvancing] = useState(false);
+  const advanced = useRef(false);
+  const allDone = !!data && data.items.length > 0 && data.items.every((i) => i.my_vote != null || i.item_id in voted);
+
+  async function advance() {
+    setAdvancing(true);
+    try {
+      await onAllJudged();
+    } finally {
+      setAdvancing(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!allDone || advanced.current) return;
+    advanced.current = true;
+    void advance();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allDone]);
 
   if (loading && !data) return <LoadingScreen fullScreen={false} />;
   if (error && !data) {
     if (error.status === 403 || error.status === 404 || error.status === 400)
-      return <Notice text={error.message || "Trenutno ne možeš sudjelovati u poroti."} />;
+      return (
+        <div className="card flex flex-col gap-3" role="alert">
+          <p>{error.message || "Trenutno ne možeš ocjenjivati slike."}</p>
+          <ButtonLink href="/pocetna">Natrag na početnu</ButtonLink>
+        </div>
+      );
     return <ErrorMessage error={error} onRetry={reload} />;
   }
   if (!data) return null;
@@ -56,7 +73,7 @@ function Voting({ challengeId }: { challengeId: number }) {
       return true;
     } catch (e) {
       setVoteError(e instanceof ApiError ? e.message : "Glas nije spremljen.");
-      if (e instanceof ApiError && e.status === 400) void reload();
+      if (e instanceof ApiError && e.status === 400) setClosed(true);
       return false;
     } finally {
       setSending(false);
@@ -83,10 +100,13 @@ function Voting({ challengeId }: { challengeId: number }) {
       <VotingProgress voted={current ? shownVoted : total} total={total} />
       <p className="sr-only" role="status" aria-live="polite">{announce}</p>
       {voteError && (
-        <p role="alert" className="card border-danger font-semibold text-danger">
-          <span aria-hidden="true">⚠ </span>
-          {voteError}
-        </p>
+        <div role="alert" className="card flex flex-col gap-3 border-danger font-semibold text-danger">
+          <p>
+            <span aria-hidden="true">⚠ </span>
+            {voteError}
+          </p>
+          {closed && <ButtonLink href="/pocetna" variant="secondary">Natrag na početnu</ButtonLink>}
+        </div>
       )}
       {reportMsg && (
         <p role="status" className="card text-ink">
@@ -108,10 +128,10 @@ function Voting({ challengeId }: { challengeId: number }) {
       ) : (
         <div className="card flex flex-col gap-3 text-center" role="status">
           <h2 className="text-xl font-bold text-ok">
-            <span aria-hidden="true">✓ </span>Gotovo, hvala!
+            <span aria-hidden="true">✓ </span>Sve slike su ocijenjene
           </h2>
-          <p>Glasao/la si za sve slike. Rezultate vidiš kad glasanje završi.</p>
-          <ButtonLink href="/pocetna">Natrag na početnu</ButtonLink>
+          <p>{advancing ? "Učitavam sljedeći korak…" : "Idemo na odabir slike."}</p>
+          {!advancing && <Button onClick={() => void advance()}>Nastavi</Button>}
         </div>
       )}
       <Modal
@@ -135,23 +155,6 @@ function Voting({ challengeId }: { challengeId: number }) {
           onChange={(e) => setReason(e.target.value)}
         />
       </Modal>
-    </div>
-  );
-}
-
-export function JuryPage() {
-  const { data, error, loading, reload } = useApi(() => api.today(), []);
-  let body;
-  if (loading && !data) body = <LoadingScreen fullScreen={false} />;
-  else if (error && !data) body = <ErrorMessage error={error} onRetry={reload} />;
-  else if (!data?.challenge || data.challenge.status !== "voting")
-    body = <Notice text="Glasanje trenutno nije otvoreno. Navrati kad porota krene." />;
-  else if (!data.is_juror) body = <Notice text="Ovaj put nisi u poroti. Rezultate ćeš vidjeti nakon glasanja." />;
-  else body = <Voting challengeId={data.challenge.id} />;
-  return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-bold">Porota</h1>
-      {body}
     </div>
   );
 }

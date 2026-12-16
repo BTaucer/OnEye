@@ -12,6 +12,10 @@ class ContentQuerySet(models.QuerySet):
             return self.none()
         return self.filter(is_removed=False)
 
+    def unused(self) -> "ContentQuerySet":
+        """Never part of any challenge, drafts included."""
+        return self.filter(ai_challenges__isnull=True, real_challenges__isnull=True)
+
     def with_usage(self) -> "ContentQuerySet":
         """Annotate `used_in_count` and `used_in_started_count` (challenges not in draft).
 
@@ -40,6 +44,7 @@ class Content(BaseModel):
     title = models.CharField(max_length=200, blank=True)
     category = models.CharField(max_length=100, blank=True)
     is_removed = models.BooleanField(default=False)
+    served = models.BooleanField(default=False)  # used in the current image cycle
 
     objects = ContentQuerySet.as_manager()
 

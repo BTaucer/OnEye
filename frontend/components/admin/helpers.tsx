@@ -5,14 +5,12 @@ import { StatusBadge, type BadgeTone } from "@/components/shared/StatusBadge";
 
 export const STATUS_LABEL: Record<ChallengeStatus, string> = {
   draft: "Nacrt",
-  selection: "Odabir",
-  voting: "Glasanje",
+  open: "Otvoren",
   revealed: "Otkriveno",
 };
 const STATUS_TONE: Record<ChallengeStatus, BadgeTone> = {
   draft: "neutral",
-  selection: "info",
-  voting: "warning",
+  open: "info",
   revealed: "success",
 };
 

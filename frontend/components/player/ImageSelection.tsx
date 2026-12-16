@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { ChallengeOption, Submission } from "@/lib/types";
-import { Button } from "@/components/shared/Button";
+import { Button, ButtonLink } from "@/components/shared/Button";
 import { ImageCard } from "@/components/shared/ImageCard";
 import { Modal } from "@/components/shared/Modal";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -15,13 +15,14 @@ export function ImageSelection({
 }: {
   challengeId: number;
   options: ChallengeOption[];
-  onSubmitted: (s: Submission) => void;
+  onSubmitted: (s: Submission) => void | Promise<void>;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [zoom, setZoom] = useState<ChallengeOption | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [closed, setClosed] = useState(false);
   const chosen = options.find((o) => o.id === selected) ?? null;
 
   async function submit() {
@@ -29,9 +30,12 @@ export function ImageSelection({
     setSending(true);
     setError(null);
     try {
-      onSubmitted(await api.submit(challengeId, chosen.id));
+      const sub = await api.submit(challengeId, chosen.id);
+      setConfirm(false);
+      await onSubmitted(sub);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Slanje nije uspjelo.");
+      if (e instanceof ApiError && e.status === 400) setClosed(true);
       setConfirm(false);
     } finally {
       setSending(false);
@@ -41,13 +45,16 @@ export function ImageSelection({
   return (
     <div className="flex flex-col gap-4">
       <p className="card border-teal" role="note">
-        Sve slike su generirane umjetnom inteligencijom — odaberi onu koja će najlakše zavarati porotu.
+        Sve slike su generirane umjetnom inteligencijom — odaberi onu za koju misliš da će najlakše zavarati većinu.
       </p>
       {error && (
-        <p role="alert" className="card border-danger font-semibold text-danger">
-          <span aria-hidden="true">⚠ </span>
-          {error}
-        </p>
+        <div role="alert" className="card flex flex-col gap-3 border-danger font-semibold text-danger">
+          <p>
+            <span aria-hidden="true">⚠ </span>
+            {error}
+          </p>
+          {closed && <ButtonLink href="/pocetna" variant="secondary">Natrag na početnu</ButtonLink>}
+        </div>
       )}
       <ul className="grid grid-cols-2 gap-3">
         {options.map((o, i) => (

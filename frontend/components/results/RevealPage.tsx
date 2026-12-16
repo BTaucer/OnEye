@@ -79,12 +79,12 @@ export function RevealPage({ id }: { id: number }) {
         <h2 id="pts-h" className="sr-only">Tvoji bodovi</h2>
         <div className="grid grid-cols-3 gap-2 text-center">
           <div><div className="text-3xl font-extrabold text-yellow">{p.player}</div><div className="text-sm text-muted">igrač</div></div>
-          <div><div className="text-3xl font-extrabold text-yellow">{p.juror}</div><div className="text-sm text-muted">porota</div></div>
+          <div><div className="text-3xl font-extrabold text-yellow">{p.juror}</div><div className="text-sm text-muted">ocjene</div></div>
           <div><div className="text-3xl font-extrabold text-yellow">{p.total}</div><div className="text-sm text-muted">ukupno</div></div>
         </div>
       </section>
 
-      <Section id="fooled-h" title="Zavarali su porotu" items={items.filter((i) => i.origin === "ai" && i.decision === "accepted")} />
+      <Section id="fooled-h" title="Zavarali su većinu" items={items.filter((i) => i.origin === "ai" && i.decision === "accepted")} />
       <Section id="unfair-h" title="Nepravedno zaustavljeno" items={items.filter((i) => i.origin === "real" && i.decision === "rejected")} />
       <Section id="feed-h" title="Zajednički feed" items={items.filter((i) => i.decision === "accepted")} />
       <Section id="all-h" title="Sve slike" items={items} />

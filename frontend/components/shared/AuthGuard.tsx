@@ -4,7 +4,7 @@ import { Suspense, useEffect } from "react";
 import { useMe } from "@/lib/auth";
 import { LoadingScreen } from "./LoadingScreen";
 
-const PLAYER_ROUTES = ["/pocetna", "/izazov", "/porota", "/otkrivanje", "/poredak"];
+const PLAYER_ROUTES = ["/pocetna", "/izazov", "/otkrivanje", "/poredak"];
 
 /**
  * guest -> `/`; signed-in but not consented -> `/privola`; non-staff on `/admin*` -> `/pocetna`.

@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 from apps.backoffice.permissions import IsStaff
 from apps.challenges.services import challenge_create, challenge_update
 from apps.game.selectors import challenge_backoffice_get, dashboard_get
-from apps.game.services import round_close, round_open, round_start_voting
+from apps.game.services import round_close, round_open
 from apps.juries.selectors import challenge_stats_list
 
 
@@ -14,10 +14,8 @@ class ChallengeInputSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=200)
     ai_option_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False)
     real_content_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False)
-    selection_starts_at = serializers.DateTimeField()
-    selection_ends_at = serializers.DateTimeField()
-    voting_ends_at = serializers.DateTimeField()
-    jury_size = serializers.IntegerField(min_value=1, required=False, allow_null=True, default=None)
+    opens_at = serializers.DateTimeField(required=False)
+    closes_at = serializers.DateTimeField(required=False)
 
 
 class ChallengeListItemSerializer(serializers.Serializer):
@@ -25,16 +23,15 @@ class ChallengeListItemSerializer(serializers.Serializer):
     date = serializers.DateField()
     title = serializers.CharField()
     status = serializers.CharField()
-    selection_starts_at = serializers.DateTimeField()
-    selection_ends_at = serializers.DateTimeField()
-    voting_ends_at = serializers.DateTimeField()
+    opens_at = serializers.DateTimeField()
+    closes_at = serializers.DateTimeField()
     submissions = serializers.IntegerField(source="submissions_count")
     jurors = serializers.IntegerField(source="jurors_count")
     votes = serializers.IntegerField(source="votes_count")
 
 
 class JurorSerializer(serializers.Serializer):
-    nickname = serializers.CharField(source="user.nickname")
+    nickname = serializers.CharField()
     voted = serializers.IntegerField()
     total = serializers.IntegerField()
 
@@ -59,10 +56,8 @@ class ChallengeDetailSerializer(serializers.Serializer):
     date = serializers.DateField(source="challenge.date")
     title = serializers.CharField(source="challenge.title")
     status = serializers.CharField(source="challenge.status")
-    selection_starts_at = serializers.DateTimeField(source="challenge.selection_starts_at")
-    selection_ends_at = serializers.DateTimeField(source="challenge.selection_ends_at")
-    voting_ends_at = serializers.DateTimeField(source="challenge.voting_ends_at")
-    jury_size = serializers.IntegerField(source="challenge.jury_size", allow_null=True)
+    opens_at = serializers.DateTimeField(source="challenge.opens_at")
+    closes_at = serializers.DateTimeField(source="challenge.closes_at")
     ai_option_ids = serializers.ListField(child=serializers.IntegerField())
     real_content_ids = serializers.ListField(child=serializers.IntegerField())
     submissions = serializers.IntegerField()
@@ -121,14 +116,6 @@ class ChallengeOpenApi(APIView):
 
     def post(self, request, challenge_id: int):
         round_open(user=request.user, challenge_id=challenge_id)
-        return _detail_response(user=request.user, challenge_id=challenge_id)
-
-
-class ChallengeStartVotingApi(APIView):
-    permission_classes = [IsStaff]
-
-    def post(self, request, challenge_id: int):
-        round_start_voting(user=request.user, challenge_id=challenge_id)
         return _detail_response(user=request.user, challenge_id=challenge_id)
 
 

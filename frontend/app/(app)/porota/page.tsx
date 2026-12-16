@@ -1,8 +1,5 @@
-import type { Metadata } from "next";
-import { JuryPage } from "@/components/jury/JuryPage";
-
-export const metadata: Metadata = { title: "Porota" };
+import { redirect } from "next/navigation";
 
 export default function Page() {
-  return <JuryPage />;
+  redirect("/izazov");
 }

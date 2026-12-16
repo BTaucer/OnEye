@@ -1,3 +1,6 @@
+from datetime import date
+
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 
 from apps.contents.models import Content, ContentQuerySet, Report, ReportQuerySet
@@ -18,6 +21,31 @@ def content_list_with_usage(*, user, filters: dict | None = None) -> ContentQuer
     if (filters or {}).get("unused"):
         qs = qs.filter(used_in_count=0)
     return qs
+
+
+def content_pool_stats(*, user) -> dict:
+    """Per origin, how many images are left in this cycle and how many exist: `{ai, real, ai_total, real_total}`."""
+    ai, real = Q(origin=Content.Origin.AI), Q(origin=Content.Origin.REAL)
+    fresh = Q(served=False)
+    return content_list(user=user).aggregate(
+        ai=Count("id", filter=ai & fresh),
+        real=Count("id", filter=real & fresh),
+        ai_total=Count("id", filter=ai),
+        real_total=Count("id", filter=real),
+    )
+
+
+def content_pool_list(*, user, origin: str, for_update: bool = False) -> ContentQuerySet:
+    """Non-removed contents of one origin, ordered by id (a stable lock order)."""
+    qs = content_list(user=user, filters={"origin": origin}).order_by("id")
+    return qs.select_for_update() if for_update else qs
+
+
+def content_recent_list(*, user, origin: str, since: date) -> ContentQuerySet:
+    """Contents of one origin that sit in a challenge dated `since` or later."""
+    return content_list(user=user, filters={"origin": origin}).filter(
+        Q(ai_challenges__date__gte=since) | Q(real_challenges__date__gte=since)
+    )
 
 
 def content_get(*, user, content_id: int, for_update: bool = False) -> Content:

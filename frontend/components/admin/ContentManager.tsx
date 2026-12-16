@@ -1,6 +1,6 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { api } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import type { BoContent, Origin } from "@/lib/types";
@@ -41,93 +41,131 @@ function OriginRadios({ value, onChange, name }: { value: Origin | ""; onChange:
   );
 }
 
+type Pending = { file: File; origin: Origin };
+type Skipped = { name: string; reason: string };
+const PILES: { origin: Origin; label: string }[] = [
+  { origin: "ai", label: "AI slike" },
+  { origin: "real", label: "Stvarne slike" },
+];
+const PARALLEL = 2; // leaves a backend worker free for players during a big upload
+
 function Uploader({ onUploaded }: { onUploaded: () => void }) {
-  const [files, setFiles] = useState<File[]>([]);
-  const [origin, setOrigin] = useState<Origin | "">("");
-  const [title, setTitle] = useState("");
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [skipped, setSkipped] = useState<Record<Origin, Skipped[]>>({ ai: [], real: [] });
   const [category, setCategory] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [failures, setFailures] = useState<{ name: string; error: unknown }[]>([]);
   const [okCount, setOkCount] = useState<number | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [inputKey, setInputKey] = useState(0); // a new key empties the file inputs
   const busy = progress !== null;
+  const skippedAll = [...skipped.ai, ...skipped.real];
 
-  function pick(list: FileList | null) {
+  function pick(origin: Origin, list: FileList | null) {
     setProblem(null);
     setOkCount(null);
-    const arr = Array.from(list ?? []);
-    const bad = arr.find((f) => !TYPES.includes(f.type));
-    if (bad) return setProblem(`„${bad.name}“ nije JPEG, PNG ili WebP.`), setFiles([]);
-    const big = arr.find((f) => f.size > MAX_BYTES);
-    if (big) return setProblem(`„${big.name}“ je veća od 10 MB.`), setFiles([]);
-    setFiles(arr);
+    setFailures([]);
+    const good: Pending[] = [];
+    const bad: Skipped[] = [];
+    for (const file of Array.from(list ?? [])) {
+      if (!TYPES.includes(file.type)) bad.push({ name: file.name, reason: "nije JPEG, PNG ili WebP" });
+      else if (file.size > MAX_BYTES) bad.push({ name: file.name, reason: "veća od 10 MB" });
+      else good.push({ file, origin });
+    }
+    setPending((p) => [...p.filter((x) => x.origin !== origin), ...good]);
+    setSkipped((s) => ({ ...s, [origin]: bad }));
   }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!origin) return setProblem("Odaberi podrijetlo (AI ili Stvarno).");
-    if (files.length === 0) return setProblem("Odaberi barem jednu sliku.");
+    if (pending.length === 0) return setProblem("Odaberi barem jednu sliku.");
     setProblem(null);
     setFailures([]);
     setOkCount(null);
-    const fails: { name: string; error: unknown }[] = [];
-    let ok = 0;
-    for (let i = 0; i < files.length; i++) {
-      setProgress({ done: i, total: files.length });
-      const f = files[i];
-      const t = files.length === 1 && title.trim() ? title.trim() : title.trim() ? `${title.trim()} ${i + 1}` : f.name.replace(/\.[^.]+$/, "");
-      try {
-        await api.bo.createContent({ image: f, origin, title: t, category: category.trim() });
-        ok++;
-      } catch (err) {
-        fails.push({ name: f.name, error: err });
+    setProgress({ done: 0, total: pending.length });
+    const failed: (Pending & { error: unknown })[] = [];
+    // Shuffled, because the scheduler may prepare a round while the upload is still running.
+    const queue = pending
+      .map((item) => ({ item, key: Math.random() }))
+      .sort((x, y) => x.key - y.key)
+      .map(({ item }) => item);
+    let done = 0;
+    async function worker() {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const { file, origin } = next;
+        try {
+          const title = file.name.replace(/\.[^.]+$/, "").slice(0, 200);
+          await api.bo.createContent({ image: file, origin, title, category: category.trim() });
+        } catch (error) {
+          failed.push({ file, origin, error });
+        }
+        done++;
+        setProgress({ done, total: pending.length });
       }
     }
+    await Promise.all(Array.from({ length: PARALLEL }, worker));
     setProgress(null);
-    setFailures(fails);
-    setOkCount(ok);
-    setFiles(fails.length ? files.filter((f) => fails.some((x) => x.name === f.name)) : []);
-    if (!fails.length && inputRef.current) inputRef.current.value = "";
-    if (ok) onUploaded();
+    setFailures(failed.map((f) => ({ name: f.file.name, error: f.error })));
+    setOkCount(pending.length - failed.length);
+    setPending(failed.map(({ file, origin }) => ({ file, origin }))); // only these are sent on a retry
+    setSkipped({ ai: [], real: [] });
+    setInputKey((k) => k + 1);
+    if (failed.length < pending.length) onUploaded();
   }
 
   return (
     <form onSubmit={submit} className="card space-y-4" aria-labelledby="upl">
       <h2 id="upl" className="text-lg font-bold">
-        Dodaj sadržaj
+        Dodaj slike u zalihu
       </h2>
+      <p className="text-sm text-muted">
+        Učitaj sve slike odjednom. Aplikacija svaki dan sama nasumično odabere 4 AI i 4 stvarne slike, iste za sve igrače,
+        i svi ih ocjenjuju. Slika se ponovno koristi tek kad su iskorištene sve slike iste vrste (ciklus). Nove slike
+        ulaze u ciklus koji je u tijeku.
+      </p>
+      {PILES.map(({ origin, label }) => {
+        const n = pending.filter((p) => p.origin === origin).length;
+        return (
+          <div key={origin}>
+            <label htmlFor={`up-${origin}`} className="mb-1 block font-semibold">
+              {label}
+            </label>
+            <input
+              key={inputKey}
+              id={`up-${origin}`}
+              type="file"
+              multiple
+              accept={TYPES.join(",")}
+              onChange={(e) => pick(origin, e.target.files)}
+              disabled={busy}
+              className="input py-2"
+            />
+            {n > 0 && <p className="mt-1 text-sm text-muted">Spremno za učitavanje: {n}</p>}
+          </div>
+        );
+      })}
+      <p className="text-sm text-muted">JPEG, PNG ili WebP, do 10 MB po slici.</p>
       <div>
-        <label htmlFor="up-file" className="mb-1 block font-semibold">
-          Slika (JPEG, PNG ili WebP, do 10 MB; može više odjednom)
+        <label htmlFor="up-cat" className="mb-1 block font-semibold">
+          Kategorija (neobavezno)
         </label>
-        <input
-          id="up-file"
-          ref={inputRef}
-          type="file"
-          multiple
-          accept="image/jpeg,image/png,image/webp"
-          onChange={(e) => pick(e.target.files)}
-          disabled={busy}
-          className="input py-2"
-        />
-        {files.length > 0 && <p className="mt-1 text-sm text-muted">Odabrano datoteka: {files.length}</p>}
+        <input id="up-cat" className="input" value={category} onChange={(e) => setCategory(e.target.value)} disabled={busy} />
       </div>
-      <OriginRadios name="up-origin" value={origin} onChange={setOrigin} />
-      <div className="grid gap-3">
-        <div>
-          <label htmlFor="up-title" className="mb-1 block font-semibold">
-            Naslov {files.length > 1 && <span className="font-normal text-muted">(prefiks; prazno = ime datoteke)</span>}
-          </label>
-          <input id="up-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
+      {skippedAll.length > 0 && (
+        <div role="status" className="text-sm text-yellow">
+          <p className="font-semibold">
+            <span aria-hidden="true">! </span>
+            Preskočeno: {skippedAll.length}
+          </p>
+          <ul className="list-disc break-words pl-5">
+            {skippedAll.map((s, i) => (
+              <li key={i}>
+                {s.name}: {s.reason}
+              </li>
+            ))}
+          </ul>
         </div>
-        <div>
-          <label htmlFor="up-cat" className="mb-1 block font-semibold">
-            Kategorija
-          </label>
-          <input id="up-cat" className="input" value={category} onChange={(e) => setCategory(e.target.value)} />
-        </div>
-      </div>
+      )}
       {problem && (
         <p role="alert" className="font-semibold text-danger">
           <span aria-hidden="true">⚠ </span>
@@ -137,7 +175,7 @@ function Uploader({ onUploaded }: { onUploaded: () => void }) {
       {progress && (
         <div role="status" aria-live="polite">
           <p>
-            Učitavanje {progress.done + 1} od {progress.total}…
+            Učitano {progress.done} od {progress.total}… Ne zatvaraj stranicu.
           </p>
           <progress className="mt-1 h-3 w-full accent-teal" value={progress.done} max={progress.total} />
         </div>
@@ -146,19 +184,106 @@ function Uploader({ onUploaded }: { onUploaded: () => void }) {
         <p role="status" className="text-ok">
           <span aria-hidden="true">✓ </span>
           Učitano: {okCount}
-          {failures.length > 0 && `, neuspjelo: ${failures.length}`}
+          {failures.length > 0 && `, neuspjelo: ${failures.length} (pritisni Učitaj za ponovni pokušaj)`}
         </p>
       )}
-      {failures.map((f) => (
-        <div key={f.name}>
-          <p className="mb-1 text-sm font-semibold">{f.name}</p>
+      {failures.map((f, i) => (
+        <div key={i}>
+          <p className="mb-1 break-words text-sm font-semibold">{f.name}</p>
           <ErrorText error={f.error} />
         </div>
       ))}
       <Button type="submit" loading={busy}>
-        Učitaj {files.length > 1 ? `(${files.length})` : ""}
+        Učitaj {pending.length > 0 ? `(${pending.length})` : ""}
       </Button>
     </form>
+  );
+}
+
+function imagesWord(n: number): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return "sliku";
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "slike";
+  return "slika";
+}
+
+function RemoveAll({ onDone }: { onDone: () => Promise<void> | void }) {
+  const dash = useApi(() => api.bo.dashboard(), []);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [result, setResult] = useState<{ removed: number; drafts_deleted: number } | null>(null);
+  const total = dash.data ? dash.data.pool.ai_total + dash.data.pool.real_total : null;
+
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.bo.removeAllContents();
+      setResult(r);
+      setOpen(false);
+      await Promise.all([onDone(), dash.reload()]);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="rm-all" className="card space-y-3 border-danger">
+      <h2 id="rm-all" className="text-lg font-bold">
+        Zamjena svih slika
+      </h2>
+      <p className="text-sm text-muted">Uklanja svu zalihu odjednom, na primjer prije učitavanja novih slika.</p>
+      {result && (
+        <p role="status" className="text-ok">
+          <span aria-hidden="true">✓ </span>
+          Uklonjeno slika: {result.removed}, obrisanih pripremljenih dana: {result.drafts_deleted}.
+        </p>
+      )}
+      {!open && error ? <ErrorText error={error} /> : null}
+      <Button
+        variant="danger"
+        onClick={() => {
+          setError(null);
+          setOpen(true);
+        }}
+        disabled={total === null || total === 0}
+      >
+        Ukloni sve slike
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => !busy && setOpen(false)}
+        title="Ukloniti sve slike?"
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)} disabled={busy}>
+              Odustani
+            </Button>
+            <Button variant="danger" onClick={confirm} loading={busy}>
+              Ukloni sve slike
+            </Button>
+          </>
+        }
+      >
+        <p>
+          Ukloniti sve slike ({total} {imagesWord(total ?? 0)})?
+        </p>
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
+          <li>Pripremljeni dani koji još nisu počeli bit će obrisani.</li>
+          <li>Izazov koji je otvoren igra se do kraja, sa svojim slikama.</li>
+          <li>Prošli rezultati ostaju.</li>
+        </ul>
+        {error ? (
+          <div className="mt-3">
+            <ErrorText error={error} />
+          </div>
+        ) : null}
+      </Modal>
+    </section>
   );
 }
 
@@ -312,6 +437,11 @@ export function ContentManager() {
                   <StatusBadge tone={c.origin === "ai" ? "info" : "success"} icon={c.origin === "ai" ? "AI" : "★"}>
                     {ORIGIN_LABEL[c.origin]}
                   </StatusBadge>
+                  {!c.is_removed && (
+                    <StatusBadge tone={c.served ? "neutral" : "success"} icon={c.served ? "✓" : "○"}>
+                      {c.served ? "Iskorišteno u ciklusu" : "Slobodno u ciklusu"}
+                    </StatusBadge>
+                  )}
                   {c.is_removed && <StatusBadge tone="danger">Uklonjeno</StatusBadge>}
                 </div>
                 <p className="truncate text-sm font-semibold" title={c.title}>
@@ -366,6 +496,8 @@ export function ContentManager() {
           </div>
         ) : null}
       </Modal>
+
+      <RemoveAll onDone={reload} />
 
       <ReportsList onContentChanged={reload} />
     </div>

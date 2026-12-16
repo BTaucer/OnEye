@@ -1,12 +1,12 @@
-"""Swipe-voting smoke test (390x844, touch emulation) for the jury screen.
+"""Swipe-judging smoke test (390x844, touch emulation) for the judge step of /izazov.
 
-    uv run --with playwright --with requests --with pillow python scripts/swipe_smoke.py
+    BASE_URL=<url of the test stack> uv run --with playwright --with requests --with pillow python scripts/swipe_smoke.py
 
-Needs a seeded round in `selection`. Players igrac1..3 pick, admin starts voting, igrac1 (juror) swipes:
-right drag, left drag, short drag (springs back, no vote), then a button vote. Votes are verified through api.jury.
-Afterwards: `docker compose exec backend uv run manage.py core_seed --reset-round`.
+Needs a round that is open today. A new player swipes: right drag, left drag, short drag (springs back, no vote),
+then a button vote. Votes are verified through the jury API.
 """
 import sys
+import uuid
 
 from playwright.sync_api import sync_playwright
 
@@ -15,21 +15,16 @@ from common import BASE, Checks, Sess  # noqa: E402
 
 C = Checks()
 
-# ---- API setup
-admin = Sess("admin@oneye.local")
-admin.login()
-players = [Sess(f"igrac{i}@oneye.local") for i in (1, 2, 3)]
-cid = None
-for i, s in enumerate(players):
-    s.login()
-    td = s.get("/api/game/today/").json()
-    cid = td["challenge"]["id"]
-    opts = s.get(f"/api/challenges/{cid}/options/").json()
-    r = s.post(f"/api/challenges/{cid}/submit/", {"content_id": opts[i]["id"]})
-    C.ok(r.status_code == 201, f"igrac{i+1} submit", r.text[:100])
-r = admin.post(f"/api/backoffice/challenges/{cid}/start-voting/")
-C.ok(r.status_code == 200, "start-voting", r.text[:100])
-juror = players[0]
+# ---- API setup: a new player, today's round must be open
+RUN = uuid.uuid4().hex[:6]
+EMAIL = f"swipe-{RUN}@oneye.local"
+juror = Sess(EMAIL)
+juror.login()
+td = juror.get("/api/game/today/").json()
+cid = td["challenge"]["id"] if td["challenge"] else None
+C.ok(td["step"]["key"] == "vote", "player starts at step vote (an open round is needed)", td["step"])
+if cid is None or td["step"]["key"] != "vote":
+    sys.exit(C.summary())
 
 
 def votes() -> dict[int, str]:
@@ -46,10 +41,10 @@ with sync_playwright() as p:
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True)
     page = ctx.new_page()
     page.goto(BASE + "/login")
-    page.fill("#email", "igrac1@oneye.local")
+    page.fill("#email", EMAIL)
     page.click("button[type=submit]")
     page.wait_for_url("**/pocetna")
-    page.goto(BASE + "/porota")
+    page.goto(BASE + "/izazov")
     card = page.locator("[data-testid=swipe-card]")
     card.wait_for()
     C.ok(page.get_by_text("Povuci desno za Propusti u feed").is_visible(), "first-time hint shown")

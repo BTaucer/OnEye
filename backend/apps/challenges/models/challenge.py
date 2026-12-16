@@ -12,8 +12,8 @@ class ChallengeQuerySet(models.QuerySet):
             return self.none()
         return self.exclude(status=Challenge.Status.DRAFT)
 
-    def running(self) -> "ChallengeQuerySet":
-        return self.filter(status__in=[Challenge.Status.SELECTION, Challenge.Status.VOTING])
+    def open(self) -> "ChallengeQuerySet":
+        return self.filter(status=Challenge.Status.OPEN)
 
     def revealed(self) -> "ChallengeQuerySet":
         return self.filter(status=Challenge.Status.REVEALED)
@@ -22,8 +22,7 @@ class ChallengeQuerySet(models.QuerySet):
 class Challenge(BaseModel):
     class Status(models.TextChoices):
         DRAFT = "draft"
-        SELECTION = "selection"
-        VOTING = "voting"
+        OPEN = "open"
         REVEALED = "revealed"
 
     date = models.DateField(unique=True)
@@ -31,24 +30,15 @@ class Challenge(BaseModel):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT, db_index=True)
     ai_options = models.ManyToManyField("contents.Content", related_name="ai_challenges", blank=True)
     real_contents = models.ManyToManyField("contents.Content", related_name="real_challenges", blank=True)
-    selection_starts_at = models.DateTimeField()
-    selection_ends_at = models.DateTimeField()
-    voting_ends_at = models.DateTimeField()
-    jury_size = models.PositiveIntegerField(null=True, blank=True)  # null = automatic
+    opens_at = models.DateTimeField()
+    closes_at = models.DateTimeField()
 
     objects = ChallengeQuerySet.as_manager()
 
     class Meta:
         ordering = ["-date", "-id"]
         constraints = [
-            models.CheckConstraint(
-                condition=Q(selection_starts_at__lt=F("selection_ends_at"))
-                & Q(selection_ends_at__lt=F("voting_ends_at")),
-                name="challenge_times_ordered",
-            ),
-            models.CheckConstraint(
-                condition=Q(jury_size__isnull=True) | Q(jury_size__gte=1), name="challenge_jury_size_positive"
-            ),
+            models.CheckConstraint(condition=Q(opens_at__lt=F("closes_at")), name="challenge_opens_before_closes"),
         ]
 
     def __str__(self) -> str:

@@ -1,22 +1,16 @@
 from django.db import models
-from django.db.models import Exists, OuterRef, Q
 
 from apps.core.models import BaseModel
 
 
 class JuryItemQuerySet(models.QuerySet):
     def visible_to(self, user) -> "JuryItemQuerySet":
-        """Players see items of revealed rounds, and of a voting round when they are on its jury."""
-        from apps.juries.models.jury_member import JuryMember
-
+        """Players see items of open and revealed rounds."""
         if user is None or (user.is_authenticated and user.is_staff):
             return self
         if not user.is_authenticated:
             return self.none()
-        member = JuryMember.objects.filter(challenge=OuterRef("challenge_id"), user=user)
-        return self.filter(
-            Q(challenge__status="revealed") | (Q(challenge__status="voting") & Exists(member))
-        )
+        return self.filter(challenge__status__in=["open", "revealed"])
 
 
 class JuryItem(BaseModel):

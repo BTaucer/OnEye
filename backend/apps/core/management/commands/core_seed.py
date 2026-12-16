@@ -1,14 +1,16 @@
-"""Seed demo data: staff user, consented players, AI/real placeholder images, today's round in `selection`
-and drafts for the next 2 days (08:00 / 16:00 / 21:00, 4 AI + 4 real images each).
+"""Seed demo data: staff user, consented players, AI/real placeholder images, today's round (open all day) and
+drafts for the next 2 days (4 AI + 4 real images each).
 
 Idempotent: users and images are reused (matched by e-mail / seed title); today's round and the drafts are created only if
-missing. `--reset-round` deletes today's round (and everything hanging off it) and creates a fresh one.
+missing. A round the scheduler already prepared from the seeded images counts as existing.
+`--reset-round` deletes today's round (and everything hanging off it) and creates a fresh one.
 """
 
 import io
 import random
-from datetime import datetime, time, timedelta
+from datetime import timedelta
 
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
@@ -64,7 +66,7 @@ def _image_generate(*, seed: int) -> bytes:
 
 
 class Command(BaseCommand):
-    help = "Seed demo users, placeholder images, today's challenge (selection) and drafts for the next 2 days."
+    help = "Seed demo users, placeholder images, today's open challenge and drafts for the next 2 days."
 
     def add_arguments(self, parser) -> None:
         parser.add_argument("--reset-round", action="store_true", help="Delete today's round and create a fresh one.")
@@ -115,25 +117,10 @@ class Command(BaseCommand):
         if current is not None:
             self.stdout.write(f"Round for {today} already exists (status {current.status}); use --reset-round to recreate.")
         else:
-            now = timezone.now()
-            end_of_day = timezone.make_aware(datetime.combine(today, time(23, 59)))
-            selection_ends = max(end_of_day - timedelta(hours=3), now + timedelta(hours=2))
-            voting_ends = max(end_of_day, selection_ends + timedelta(hours=2))
-            challenge = challenge_create(
-                user=admin,
-                data={
-                    "date": today,
-                    "title": f"Dnevni izazov {today:%d.%m.%Y.}",
-                    "ai_option_ids": ai_ids[:PER_DAY],
-                    "real_content_ids": real_ids[:PER_DAY],
-                    "selection_starts_at": now - timedelta(minutes=1),
-                    "selection_ends_at": selection_ends,
-                    "voting_ends_at": voting_ends,
-                    "jury_size": None,
-                },
-            )
-            round_open(user=admin, challenge_id=challenge.id)
-            self.stdout.write(self.style.SUCCESS(f"Round {challenge.id} ({today}) is open for selection until {selection_ends:%H:%M}."))
+            challenge = self._challenge_create(admin=admin, day=today, ai_ids=ai_ids[:PER_DAY], real_ids=real_ids[:PER_DAY])
+            if challenge is not None:
+                round_open(user=admin, challenge_id=challenge.id)
+                self.stdout.write(self.style.SUCCESS(f"Round {challenge.id} ({today}) is open until midnight."))
         for offset in range(1, DRAFT_DAYS + 1):
             self._draft_ensure(admin=admin, day=today + timedelta(days=offset), ai_ids=ai_ids, real_ids=real_ids, offset=offset)
 
@@ -141,21 +128,22 @@ class Command(BaseCommand):
         if challenge_list(user=None).filter(date=day).exists():
             return
         first, last = offset * PER_DAY, (offset + 1) * PER_DAY
+        challenge = self._challenge_create(admin=admin, day=day, ai_ids=ai_ids[first:last], real_ids=real_ids[first:last])
+        if challenge is not None:
+            self.stdout.write(f"Draft {challenge.id} ({day}) created; the scheduler opens it at midnight.")
 
-        def at(hour: int) -> datetime:
-            return timezone.make_aware(datetime.combine(day, time(hour)))
-
-        challenge = challenge_create(
-            user=admin,
-            data={
-                "date": day,
-                "title": f"Dnevni izazov {day:%d.%m.%Y.}",
-                "ai_option_ids": ai_ids[first:last],
-                "real_content_ids": real_ids[first:last],
-                "selection_starts_at": at(8),
-                "selection_ends_at": at(16),
-                "voting_ends_at": at(21),
-                "jury_size": None,
-            },
-        )
-        self.stdout.write(f"Draft {challenge.id} ({day}) scheduled: 08:00 / 16:00 / 21:00.")
+    def _challenge_create(self, *, admin, day, ai_ids: list[int], real_ids: list[int]):
+        """The whole-day challenge for `day`, or None when the scheduler created that day in the meantime."""
+        try:
+            return challenge_create(
+                user=admin,
+                data={
+                    "date": day,
+                    "title": f"Dnevni izazov {day:%d.%m.%Y.}",
+                    "ai_option_ids": ai_ids,
+                    "real_content_ids": real_ids,
+                },
+            )
+        except ValidationError:  # the date is unique: the scheduler was faster
+            self.stdout.write(f"Round for {day} was just prepared by the scheduler.")
+            return None

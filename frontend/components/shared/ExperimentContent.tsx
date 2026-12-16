@@ -16,7 +16,7 @@ export function ExperimentContent() {
       <h2>Koje podatke prikupljamo i zašto</h2>
       <ul>
         <li>E-adresu i prikazno ime (nadimak) radi prijave i prikaza poretka.</li>
-        <li>Svoje odabire slika, glasove u poroti i bodove radi izračuna rezultata.</li>
+        <li>Svoje odabire slika, ocjene slika (glasove) i bodove radi izračuna rezultata.</li>
         <li>
           Aktivnost u aplikaciji (npr. otvaranje aplikacije, pregled pravila i otkrivanja) radi analize
           sudjelovanja.

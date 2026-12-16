@@ -345,3 +345,123 @@ porota ili igrači". The backoffice `analytics/` response adds:
 Frontend `/admin/analitika`: an "Učenje kroz dane" line/bar chart (jury_accuracy and fooled_share per day, with a data
 table fallback), the learning summary in one sentence plus numbers, and a "Točnost po slici" list (2-column cards:
 image, origin label, correct %, votes).
+
+## 9. Iteration 3 — image pool, automatic days
+
+Where this section conflicts with earlier sections, **it wins**.
+
+- Admins upload images in bulk (`/admin/sadrzaj`, one file input for AI and one for real). They no longer need to prepare days.
+- The pool = contents that are not removed and were never in any challenge, drafts included. Images are never reused,
+  because players have already seen the answer.
+- `game_advance` (every 60 s) makes sure that today and tomorrow have a challenge (`round_prepare_day`): 4 random AI + 4 random
+  real images from the pool, times 08:00 / 16:00 / 21:00 (`apps/game/schedule.py`). The set is fixed once created and the same
+  for all players. Tomorrow's draft stays editable by the admin.
+- A day is left alone if it already has a challenge, if its selection is over (16:00), or if the pool has fewer than 4 of
+  either origin.
+- `GET /api/backoffice/dashboard/` adds `pool: {ai, real, days}` (unused images, and days they cover) and `upcoming[].auto`
+  (no challenge yet, but the pool covers that day).
+
+## 10. Iteration 4 — no phases, play any time, image cycles
+
+Where this section conflicts with earlier sections, **it wins**.
+
+### Game flow
+- A round is open for a whole day (00:00 to 24:00 Europe/Zagreb). There are no global phases and no waiting for other players.
+- Each player plays alone, at any time that day, in this order (enforced by the server):
+  1. **Judge**: vote accept / reject on all images of the round (normally 4 AI + 4 real, shuffled, origin hidden).
+  2. **Pick**: after the last vote, the AI images are shown labelled; pick the one most likely to fool the others.
+  3. **Own result, at once**: for each image its origin, my vote, and whether it was correct. No counts, no majority.
+- Judging comes first because the pick step shows which images are AI.
+- At the end of the day the round closes: majority per image, points, reveal. Points rules are unchanged (player +1 if the pick
+  was accepted by the majority, juror +1 per correct vote on items with a majority). Votes of players who did not finish count.
+- Every consented, active, non-staff user judges. There is no jury sampling: `JuryMember`, `jury_size` and rotation are removed.
+  A player does vote on the image they later pick (the "own pick excluded" rule is removed).
+
+### Model
+- `Challenge.status`: `draft` -> `open` -> `revealed`. Fields `opens_at` < `closes_at` (constraint) replace
+  `selection_starts_at`, `selection_ends_at`, `voting_ends_at`.
+- Migration keeps production data: `opens_at` = old `selection_starts_at`, `closes_at` = old `voting_ends_at`. Rounds in
+  `selection` or `voting` become `draft`, so the scheduler re-opens them; `round_open` creates only the missing jury items, so
+  existing items, votes and submissions survive. Revealed rounds do not change.
+- `Content.served` (bool, default false): used in the current image cycle. Migration sets it to true for contents already in a challenge.
+
+### Image cycles (replaces "never reused" in §9)
+- Daily pick, separately for AI and real: take 4 random contents with `served=false`. If fewer than 4 are left, take all of them,
+  start a new cycle (set `served=false` on all contents of that origin), and fill up from the rest, at random, with contents from
+  challenges dated in the last 7 days only as a last resort. Never the same content twice in a day.
+- Putting contents in a challenge (automatic or by an admin) sets `served=true`. New uploads join the running cycle.
+- A day stays empty only when the pool has fewer than 4 non-removed contents of either origin in total.
+- Selection and marking run in one transaction.
+- `round_prepare_day` uses `opens_at` = 00:00 of the day, `closes_at` = 00:00 of the next day (correct across DST changes). Today is
+  always prepared if missing, whatever the hour.
+
+### API
+- `challenge` in Today: `{id, date, title, status, opens_at, closes_at}`; `next_challenge`: `{date, title, opens_at}`.
+- `Today`: remove `is_juror`, `jury_progress`, `tasks`. Add `progress: {voted, total} | null` (null unless a round is open and the
+  user is a player). `step: {key, deadline}`, keys:
+  - `vote`: open round, not all images judged; `deadline` = `closes_at`
+  - `pick`: all judged, no pick yet; `deadline` = `closes_at`
+  - `done`: judged and picked; `deadline` = `closes_at` (when the results come)
+  - `results`, `upcoming`, `no_challenge`, `admin`: as before
+- `GET challenges/<id>/jury/` (open round, any player) -> `{items: [{item_id, image_url, my_vote}], voted, total}`. No origin, no content id.
+- `POST challenges/<id>/jury/vote/` and `jury/report/`: as before, without the juror and own-pick checks.
+- `GET challenges/<id>/options/` (game app, `/api/challenges/<id>/options/`) -> `[{id, image_url}]`: 400 `"Najprije ocijeni sve slike."` until every image is judged. Same rule
+  for `POST challenges/<id>/submit/`. Both now live in the game app (`apps/game`), not the challenges app. Contents that are removed are not offered.
+- New `GET challenges/<id>/my-result/` (also on revealed rounds; 400 only while the user has not judged everything and picked) -> `{items: [{item_id, image_url, origin, my_vote, my_vote_correct, i_submitted}], correct, total}`.
+  400 until the user has judged everything and picked. This and the pick step are the only places where origin is known before the
+  reveal, and only to a user whose votes are already final.
+- `reveal/`, `history/`, leaderboard: unchanged shape. "Played" = submitted or voted.
+- Backoffice challenge input: `{date, title, ai_option_ids, real_content_ids, opens_at?, closes_at?}`; times default to the whole
+  day. Output has `opens_at`, `closes_at`; `jury_size` is gone. `POST challenges/<id>/start-voting/` is gone; `open/` and `close/` stay.
+  List and detail keep `jurors` (users who voted at least once); detail `jurors: [{nickname, voted, total}]`.
+- Dashboard: `challenge.jurors_done` / `jurors_total` = users who judged everything / who voted at least once.
+  `pool: {ai, real, ai_total, real_total, days}`: `ai` / `real` = left in this cycle, `*_total` = all non-removed, `days` = full days left
+  in this cycle. `upcoming[].auto` = no challenge yet and both totals are >= 4.
+- Backoffice contents gain `served` (bool). The `unused` filter stays as it is.
+
+### Frontend
+- `/izazov` holds the whole flow on one route: judge (existing swipe cards) -> pick -> own result, each step following straight
+  on. `/porota` redirects to `/izazov`. Reloading the page continues at the right step.
+- Home card: steps "1 Ocijeni -> 2 Odaberi -> 3 Rezultat", one button, text "igraj kad želiš do ponoći". In `done`: the own score plus
+  "Rezultati svih igrača stižu u ponoć". When `last_revealed_challenge_id` exists, a link to the last results is always visible.
+- The admin challenge form asks only for date, title and images (no times, no jury size). Dashboard and uploader texts explain cycles.
+- Rules, experiment and landing texts describe the new flow, with no fixed hours and no random jury.
+
+## 11. Iteration 5 — monthly and live daily leaderboard
+
+Where this section conflicts with earlier sections, **it wins**. Decided by the user: no bots, no hidden ranks.
+
+- **Monthly** (main, on top; also the top 5 on the home page): sum of the ledger over revealed rounds whose challenge `date` is in the
+  current calendar month (Europe/Zagreb), admin adjustments included. Final points only. Until the month has its first revealed
+  round, the previous month's final board is shown and labelled as such.
+- **Daily** (below it): the open round, live. Only players who judged everything and picked are listed or counted. Points follow the
+  normal rules, computed from all votes cast so far, so they can go down; nothing is written to the ledger before the round closes.
+  Rows are returned only when at least `DAILY_BOARD_MIN = 5` players have finished; before that only the count is returned.
+- Both use competition ranking (1, 2, 2, 4) and leave out staff and banned users. All-time totals stay in `scores/me/`.
+- `GET /api/scores/leaderboard/` -> `{month: "YYYY-MM", is_previous_month: bool, rows: [LeaderboardEntry]}`, statistics limited to that month.
+- `GET /api/scores/leaderboard/today/` -> `{challenge_id | null, finished, required, rows: [{rank, nickname, points, is_me}]}`.
+  No per-image data and no origin.
+- Today: `leaderboard_top` and `rank` are monthly; `total_points` stays all-time and is labelled so in the UI.
+- Frontend `/poredak`: monthly board, then the daily board marked "privremeno", or "Otvara se kad odigra 5 igrača (3/5)". The daily board
+  polls every 30 s, only while the page is visible and a round is open.
+
+## 12. Going live: replacing all images
+
+- Admin content page: action "Ukloni sve slike" with a confirm dialog that states the number of images. One staff-only endpoint and one
+  service, in one transaction: soft-remove every content and delete every `draft` challenge. Open and revealed rounds are not changed:
+  an open round is played to its end with its images, and past results stay.
+- Removing a single image that sits in a draft must not leave that day without a game: if a draft drops below 4 AI or 4 real
+  non-removed images, the scheduler tops it up from the image cycle before it opens. Drafts an admin built on purpose with
+  fewer images are not topped up unless one of their images was removed.
+- The scheduler then prepares new days as soon as 4 AI and 4 real new images exist.
+
+- **Pick options in an open round.** Removed images are not offered. If fewer than 2 offered images would be left, all AI images of the
+  round are offered instead, so a player is never stuck (this also covers "remove all" during a round). `GET options/` and
+  `POST submit/` use the same selector (`challenge_pick_option_list`). The judge step is unchanged: the round's items stay as they are.
+- `scores/me/`: `total_points` and the other tallies are all-time; `rank` is the place in the monthly board that `leaderboard/` shows
+  (the previous month while `is_previous_month`). The scoreboard labels it "mjesto u poretku za <mjesec>".
+
+### Deviations recorded by QA (iteration 4)
+- `options/` and `submit/` moved from the challenges app to the game app (same URLs).
+- `my-result/` also works on revealed rounds; before the user has judged and picked it returns 400, never origin.
+- `round_prepare_day` locks the image pool before it looks whether the day exists, so two parallel `game_advance` runs cannot both prepare the same day; the slower one finds the day made and does nothing.

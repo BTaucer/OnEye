@@ -26,9 +26,8 @@ def _challenge(day: date, status: str) -> Challenge:
         date=day,
         title="t",
         status=status,
-        selection_starts_at=now - timedelta(hours=1),
-        selection_ends_at=now + timedelta(hours=1),
-        voting_ends_at=now + timedelta(hours=2),
+        opens_at=now - timedelta(hours=1),
+        closes_at=now + timedelta(hours=2),
     )
 
 
@@ -39,18 +38,18 @@ def _item(challenge: Challenge, origin: str, decision: str, position: int) -> Ju
 
 @pytest.fixture
 def scenario(make_user):
-    """One revealed round (items A..D), one voting round (item E) and 3 jurors.
+    """One revealed round (items A..D), one open round (item E) and 3 jurors.
 
     A ai/accepted, B real/accepted, C ai/rejected, D real/no_majority, E ai/pending (unrevealed).
     """
     u1, u2, u3 = (make_user(f"u{i}@example.com") for i in (1, 2, 3))
     revealed = _challenge(date(2026, 12, 14), "revealed")
-    voting = _challenge(date(2026, 12, 15), "voting")
+    open_round = _challenge(date(2026, 12, 15), "open")
     a = _item(revealed, "ai", "accepted", 1)
     b = _item(revealed, "real", "accepted", 2)
     c = _item(revealed, "ai", "rejected", 3)
     d = _item(revealed, "real", "no_majority", 4)
-    e = _item(voting, "ai", "pending", 1)
+    e = _item(open_round, "ai", "pending", 1)
     votes = {
         u1: [(a, "accept"), (b, "accept"), (c, "reject"), (d, "reject"), (e, "accept")],
         u2: [(a, "accept"), (b, "reject"), (c, "reject"), (d, "accept")],
@@ -62,7 +61,7 @@ def scenario(make_user):
     Vote.objects.update(created_at=datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
 
     Submission.objects.create(user=u1, challenge=revealed, content=a.content)
-    Submission.objects.create(user=u2, challenge=voting, content=e.content)
+    Submission.objects.create(user=u2, challenge=open_round, content=e.content)
     Submission.objects.filter(user=u1).update(created_at=datetime(2026, 12, 14, 9, 0, tzinfo=UTC))
     Submission.objects.filter(user=u2).update(created_at=datetime(2026, 12, 15, 9, 0, tzinfo=UTC))
 
@@ -75,7 +74,7 @@ def scenario(make_user):
         event = ActivityEvent.objects.create(user=user, event="app_open", challenge_id=revealed.id)
         ActivityEvent.objects.filter(pk=event.pk).update(created_at=when)
     ScoreEntry.objects.create(user=u1, challenge=revealed, role="juror", points=3, item=b)
-    return {"users": (u1, u2, u3), "revealed": revealed, "voting": voting, "items": (a, b, c, d, e)}
+    return {"users": (u1, u2, u3), "revealed": revealed, "open_round": open_round, "items": (a, b, c, d, e)}
 
 
 def test_overview_numbers(client, staff, scenario):
@@ -114,7 +113,7 @@ def test_overview_numbers(client, staff, scenario):
 
 def test_challenge_filter_and_unrevealed_excluded(client, staff, scenario):
     client.force_login(staff)
-    unrevealed = client.get(URL, {"challenge_id": scenario["voting"].id}).json()
+    unrevealed = client.get(URL, {"challenge_id": scenario["open_round"].id}).json()
     assert unrevealed["detection_accuracy"] == {"overall": None, "ai": None, "real": None}
     assert unrevealed["juror_agreement"] is None
     assert unrevealed["items"] == {"correct": 0, "incorrect": 0, "no_majority": 0}

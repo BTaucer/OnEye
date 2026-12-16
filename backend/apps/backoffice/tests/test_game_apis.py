@@ -5,7 +5,9 @@ from django.utils import timezone
 
 from apps.contents.services import content_create
 from apps.contents.tests.helpers import image_upload
-from apps.game.tests.helpers import contents_make, round_to_voting, votes_cast
+from apps.game.tests.helpers import contents_make, play, round_to_open
+from apps.juries.selectors import jury_item_list
+from apps.juries.services import vote_create
 
 pytestmark = pytest.mark.django_db
 
@@ -17,10 +19,8 @@ def payload(ai, real, **extra) -> dict:
         "title": "Novi izazov",
         "ai_option_ids": [c.id for c in ai],
         "real_content_ids": [c.id for c in real],
-        "selection_starts_at": (now - timedelta(hours=1)).isoformat(),
-        "selection_ends_at": (now + timedelta(hours=1)).isoformat(),
-        "voting_ends_at": (now + timedelta(hours=2)).isoformat(),
-        "jury_size": 3,
+        "opens_at": (now - timedelta(hours=1)).isoformat(),
+        "closes_at": (now + timedelta(hours=2)).isoformat(),
         **extra,
     }
 
@@ -47,21 +47,24 @@ def test_challenge_lifecycle_via_api(client, staff, make_user):
     updated = client.post(f"/api/backoffice/challenges/{cid}/update/", {"title": "Preimenovan"}, format="json")
     assert updated.status_code == 200 and updated.json()["title"] == "Preimenovan"
 
-    assert client.post(f"/api/backoffice/challenges/{cid}/start-voting/").status_code == 400
     opened = client.post(f"/api/backoffice/challenges/{cid}/open/")
-    assert opened.status_code == 200 and opened.json()["status"] == "selection"
+    assert opened.status_code == 200 and opened.json()["status"] == "open"
+    assert len(opened.json()["items"]) == 5 and {"origin", "content_id"} <= set(opened.json()["items"][0])
     assert client.post(f"/api/backoffice/challenges/{cid}/update/", {"title": "x"}, format="json").status_code == 400
+    assert client.post(f"/api/backoffice/challenges/{cid}/start-voting/").status_code == 404
 
     player = make_user("igrac@example.com")
     client.force_login(player)
+    for item in client.get(f"/api/challenges/{cid}/jury/").json()["items"]:
+        body = {"item_id": item["item_id"], "decision": "accept"}
+        assert client.post(f"/api/challenges/{cid}/jury/vote/", body, format="json").status_code == 201
     assert client.post(f"/api/challenges/{cid}/submit/", {"content_id": ai[0].id}, format="json").status_code == 201
 
     client.force_login(staff)
-    voting = client.post(f"/api/backoffice/challenges/{cid}/start-voting/").json()
-    assert voting["status"] == "voting"
-    assert voting["submissions"] == 1
-    assert voting["jurors"] == [{"nickname": player.nickname, "voted": 0, "total": 2}]  # own pick excluded
-    assert len(voting["items"]) == 3 and {"origin", "content_id"} <= set(voting["items"][0])
+    detail = client.get(f"/api/backoffice/challenges/{cid}/").json()
+    assert detail["submissions"] == 1
+    assert detail["jurors"] == [{"nickname": player.nickname, "voted": 5, "total": 5}]
+    assert not {"jury_size", "selection_starts_at", "voting_ends_at"} & set(detail)
 
     closed = client.post(f"/api/backoffice/challenges/{cid}/close/")
     assert closed.status_code == 200 and closed.json()["status"] == "revealed"
@@ -72,9 +75,9 @@ def test_challenge_lifecycle_via_api(client, staff, make_user):
     row = listing[0]
     assert {k: row[k] for k in ("id", "date", "title", "status", "submissions", "jurors", "votes")} == {
         "id": cid, "date": "2026-12-20", "title": "Preimenovan", "status": "revealed",
-        "submissions": 1, "jurors": 1, "votes": 0,
+        "submissions": 1, "jurors": 1, "votes": 5,
     }
-    assert {"selection_starts_at", "selection_ends_at", "voting_ends_at"} <= set(row)
+    assert {"opens_at", "closes_at"} <= set(row) and "jury_size" not in row
 
 
 def test_challenge_validation_errors(client, staff):
@@ -88,7 +91,8 @@ def test_challenge_validation_errors(client, staff):
 
     content_remove(user=staff, content_id=removed.id)
     assert client.post(url, payload([removed], real), format="json").status_code == 400
-    swapped = payload(ai, real, selection_ends_at=payload(ai, real)["voting_ends_at"], voting_ends_at=payload(ai, real)["selection_ends_at"])
+    base = payload(ai, real)
+    swapped = payload(ai, real, opens_at=base["closes_at"], closes_at=base["opens_at"])
     assert client.post(url, swapped, format="json").status_code == 400
     assert client.post(url, payload(ai, real), format="json").status_code == 201
     assert client.post(url, payload(ai, real), format="json").status_code == 400  # date unique
@@ -97,16 +101,21 @@ def test_challenge_validation_errors(client, staff):
 def test_dashboard_stats_and_adjust_points(client, staff, make_user):
     ai, real = contents_make(staff)
     p1, p2 = make_user("p1@example.com"), make_user("p2@example.com")
-    challenge = round_to_voting(staff, {p1: ai[0], p2: ai[1]}, ai, real, jury_size=2)
-    votes_cast(p1, challenge, {ai[1].id: "reject", real[0].id: "accept", real[1].id: "accept"})
+    challenge = round_to_open(staff, ai, real)
+    play(p1, challenge, {c.id: "accept" for c in [*ai, *real]}, ai[0])
+    vote_create(
+        user=p2, challenge_id=challenge.id, item_id=jury_item_list(user=None, challenge_id=challenge.id).first().id,
+        decision="reject",
+    )
     client.force_login(staff)
 
     dash = client.get("/api/backoffice/dashboard/").json()
     assert dash["users_total"] == 3
     assert dash["challenge"] == {
-        "id": challenge.id, "title": "Dnevni izazov", "status": "voting",
-        "submissions": 2, "votes": 3, "jurors_done": 1, "jurors_total": 2,
+        "id": challenge.id, "title": "Dnevni izazov", "status": "open",
+        "submissions": 1, "votes": 6, "jurors_done": 1, "jurors_total": 2,
     }
+    assert dash["pool"] == {"ai": 0, "real": 0, "ai_total": 3, "real_total": 2, "days": 0}
 
     url = f"/api/backoffice/users/{p1.id}/adjust-points/"
     assert client.post(url, {"challenge_id": challenge.id, "points": 3}, format="json").status_code == 400

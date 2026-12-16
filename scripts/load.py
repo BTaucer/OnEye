@@ -1,9 +1,12 @@
 """Multi-user stability run through the Next.js proxy.
 
-    uv run --with requests --with pillow python scripts/load.py [--users 30] [--days 3] [--base URL]
+    uv run --with requests --with pillow python scripts/load.py [--users 30] [--days 3] 
 
-Day 1 .. N: ~`users` fresh accounts play a full round concurrently (threads): login, consent, options, submit,
-jury votes, close, reveal. Checks: no 5xx, race conditions (parallel double submit / double vote -> exactly one wins),
+The target stack is BASE_URL and its compose project is COMPOSE_PROJECT_NAME; both are required, no defaults (used
+to back-date activity through a Django shell).
+
+Day 1 .. N: ~`users` fresh accounts play a full round concurrently (threads): login, consent, judge 8 images, pick, own
+result, close, reveal. A few players stop after 5 votes (their votes still count). Checks: no 5xx, race conditions (parallel double submit / double vote -> exactly one wins),
 counts (submissions, votes, per-item tallies) and points equal a hand computation, leaderboard == sum of rounds,
 analytics per round and per day. Prints request latency percentiles (metrics collection).
 """
@@ -11,7 +14,6 @@ analytics per round and per day. Prints request latency percentiles (metrics col
 import argparse
 import random
 import statistics
-import subprocess
 import sys
 import time
 import uuid
@@ -20,7 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import common
-from common import Checks, Sess, challenge_create, expected_points, next_free_date, upload_content
+from common import Checks, Sess, require_env, challenge_create, compose_exec, expected_points, judge_all, next_free_date, pick_random, upload_content
 
 ROOT = Path(__file__).resolve().parent.parent
 C = Checks()
@@ -44,80 +46,67 @@ def backdate(cid: int, day: datetime) -> None:
         f"Vote.objects.filter(item__challenge_id={cid}).update(created_at=t);"
         f"ActivityEvent.objects.filter(challenge_id={cid}).update(created_at=t)"
     )
-    subprocess.run(["docker", "compose", "exec", "-T", "backend", "uv", "run", "manage.py", "shell", "-c", code],
-                   cwd=ROOT, check=True, capture_output=True)
+    done = compose_exec("uv", "run", "manage.py", "shell", "-c", code, root=str(ROOT))
+    assert done.returncode == 0, done.stderr[-300:]
 
 
 def play_day(admin: Sess, users: list[Sess], ai: list[dict], real: list[dict], date: datetime, participate: float) -> dict:
-    ch = challenge_create(admin, date, [c["id"] for c in ai], [c["id"] for c in real], jury_size=len(users) + 100)
+    ch = challenge_create(admin, date, [c["id"] for c in ai], [c["id"] for c in real])
     cid = ch["id"]
     assert admin.post(f"/api/backoffice/challenges/{cid}/open/").status_code == 200
     r = admin.post(f"/api/challenges/{cid}/submit/", {"content_id": ai[0]["id"]})
     C.ok(r.status_code == 403, "admins don't play: submit as admin -> 403", r.status_code)
-    players = [u for u in users if rng.random() < participate]
-    picks: dict[str, int] = {}
-
-    def select(u: Sess):
-        assert u.get("/api/game/today/").status_code == 200
-        o = u.get(f"/api/challenges/{cid}/options/").json()
-        pick = rng.choice(o)["id"]
-        r = u.post(f"/api/challenges/{cid}/submit/", {"content_id": pick})
-        C.ok(r.status_code == 201, "submit 201", r.text[:80])
-        picks[u.email] = pick
-        u.post("/api/analytics/events/", {"event": "challenge_view", "challenge_id": cid})
-
-    parallel(select, players, len(users))
-
-    # race: same user submits 6 times in parallel -> already has one -> all refused (400), never 5xx
-    p = players[0]
-    rs = parallel(lambda _: p.post(f"/api/challenges/{cid}/submit/", {"content_id": picks[p.email]}).status_code, range(6), 6)
-    C.ok(all(c == 400 for c in rs), "parallel duplicate submits refused", rs)
-    # race on a fresh user: 6 parallel submits -> exactly one 201
-    fresh = Sess(f"load-{RUN}-race{cid}@oneye.local")
-    fresh.login()
-    pick = rng.choice(admin_options(admin, cid, fresh))
-    rs = parallel(lambda _: fresh.post(f"/api/challenges/{cid}/submit/", {"content_id": pick}).status_code, range(6), 6)
-    C.ok(sorted(rs) == [201] + [400] * 5, "parallel submit race -> exactly one 201", rs)
-    ALL.append(fresh)
-    players.append(fresh)
-    picks[fresh.email] = pick
-
-    r = admin.post(f"/api/backoffice/challenges/{cid}/start-voting/")
-    C.ok(r.status_code == 200 and r.json()["status"] == "voting", "start-voting", r.text[:100])
     detail = admin.get(f"/api/backoffice/challenges/{cid}/").json()
     item_origin = {i["item_id"]: i["origin"] for i in detail["items"]}
     content_item = {i["content_id"]: i["item_id"] for i in detail["items"]}
-    jurors = {j["nickname"] for j in detail["jurors"]}
-    C.ok(detail["submissions"] == len(players), "backoffice submissions == players", (detail["submissions"], len(players)))
-    voters = [u for u in players if u.me["nickname"] in jurors]
-    C.ok(len(voters) == len(players), "every player drawn as juror (jury_size large)", (len(voters), len(players)))
+    players = [u for u in users if rng.random() < participate]
+    stoppers = {u.email for u in players[-3:]}  # these judge 5 of 8 and never pick: their votes still count
     votes: dict[str, dict[int, str]] = {}
+    picks: dict[str, int] = {}
 
-    def vote(u: Sess):
-        body = u.get(f"/api/challenges/{cid}/jury/").json()
-        own = content_item.get(picks[u.email])
-        C.ok(own not in [i["item_id"] for i in body["items"]], "own pick excluded")
-        mine = {}
-        for it in body["items"]:
+    def play(u: Sess):
+        assert u.get("/api/game/today/").status_code == 200
+        u.post("/api/analytics/events/", {"event": "challenge_view", "challenge_id": cid})
+        votes[u.email] = judge_all(u, cid, rng, only=5 if u.email in stoppers else None)
+        if u.email in stoppers:
+            return
+        content = pick_random(u, cid, rng)
+        picks[u.email] = content_item[content]
+
+    parallel(play, players, len(users))
+    C.ok(all(len(v) == (5 if e in stoppers else len(item_origin)) for e, v in votes.items()), "all votes stored")
+
+    # race: a finished player submits 6 times in parallel -> already has one -> all refused (400), never 5xx
+    p = next(u for u in players if u.email in picks)
+    rs = parallel(lambda _: p.post(f"/api/challenges/{cid}/submit/", {"content_id": next(c for c, i in content_item.items() if i == picks[p.email])}).status_code, range(6), 6)
+    C.ok(all(c == 400 for c in rs), "parallel duplicate submits refused", rs)
+    # race on a fresh user: judge 8, then 6 parallel picks -> exactly one 201
+    fresh = Sess(f"load-{RUN}-race{cid}@oneye.local")
+    fresh.login()
+    ALL.append(fresh)
+    # 6 parallel votes on the same image -> exactly one 201
+    first = fresh.get(f"/api/challenges/{cid}/jury/").json()["items"][0]["item_id"]
+    rs = parallel(lambda _: fresh.post(f"/api/challenges/{cid}/jury/vote/", {"item_id": first, "decision": "accept"}).status_code, range(6), 6)
+    C.ok(sorted(rs) == [201] + [400] * 5, "parallel vote race -> exactly one 201", rs)
+    votes[fresh.email] = {first: "accept"}
+    for it in fresh.get(f"/api/challenges/{cid}/jury/").json()["items"]:
+        if it["item_id"] != first:
             d = rng.choice(["accept", "reject"])
-            r = u.post(f"/api/challenges/{cid}/jury/vote/", {"item_id": it["item_id"], "decision": d})
-            C.ok(r.status_code == 201, "vote 201", r.text[:80])
-            mine[it["item_id"]] = d
-        votes[u.email] = mine
+            C.ok(fresh.post(f"/api/challenges/{cid}/jury/vote/", {"item_id": it["item_id"], "decision": d}).status_code == 201, "vote 201")
+            votes[fresh.email][it["item_id"]] = d
+    pick = rng.choice(admin_options(admin, cid, fresh))
+    rs = parallel(lambda _: fresh.post(f"/api/challenges/{cid}/submit/", {"content_id": pick}).status_code, range(6), 6)
+    C.ok(sorted(rs) == [201] + [400] * 5, "parallel pick race -> exactly one 201", rs)
+    players.append(fresh)
+    picks[fresh.email] = content_item[pick]
 
-    parallel(vote, voters, len(users))
-    # race: same vote twice in parallel on a new juror -> one 201 (use a juror's first item via a second user not possible; use admin-free path)
-    racer = voters[-1]
-    first_item = next(iter(votes[racer.email]))
-    rs = parallel(lambda _: racer.post(f"/api/challenges/{cid}/jury/vote/", {"item_id": first_item, "decision": "accept"}).status_code, range(6), 6)
-    C.ok(all(c == 400 for c in rs), "parallel double votes refused", rs)
     total_votes = sum(len(v) for v in votes.values())
     row = next(x for x in admin.get("/api/backoffice/challenges/").json() if x["id"] == cid)
-    C.ok(row["votes"] == total_votes and row["submissions"] == len(players), "challenge list counts == cast", (row, total_votes))
+    C.ok(row["votes"] == total_votes and row["submissions"] == len(picks) and row["jurors"] == len(votes), "challenge list counts == cast", (row, total_votes))
 
     r = admin.post(f"/api/backoffice/challenges/{cid}/close/")
     C.ok(r.status_code == 200 and r.json()["status"] == "revealed", "close", r.text[:100])
-    decisions, pts = expected_points(item_origin, votes, {e: content_item[c] for e, c in picks.items()})
+    decisions, pts = expected_points(item_origin, votes, picks)
 
     def reveal(u: Sess):
         rv = u.get(f"/api/challenges/{cid}/reveal/").json()
@@ -130,11 +119,11 @@ def play_day(admin: Sess, users: list[Sess], ai: list[dict], real: list[dict], d
 
     parallel(reveal, players, len(users))
     an = admin.get(f"/api/backoffice/analytics/?challenge_id={cid}").json()
-    C.ok(sum(d["submissions"] for d in an["participation_by_day"]) == len(players), "analytics submissions per round", an["participation_by_day"])
+    C.ok(sum(d["submissions"] for d in an["participation_by_day"]) == len(picks), "analytics submissions per round", an["participation_by_day"])
     C.ok(sum(d["votes"] for d in an["participation_by_day"]) == total_votes, "analytics votes per round")
     backdate(cid, date)
-    print(f"  round {cid} {date:%Y-%m-%d}: {len(players)} players, {total_votes} votes, items {len(item_origin)}")
-    return {"cid": cid, "date": date, "pts": {e: v["total"] for e, v in pts.items()}, "n": len(players), "votes": total_votes}
+    print(f"  round {cid} {date:%Y-%m-%d}: {len(players)} players, {len(picks)} picks, {total_votes} votes, items {len(item_origin)}")
+    return {"cid": cid, "date": date, "pts": {e: v["total"] for e, v in pts.items()}, "n": len(picks), "votes": total_votes, "voters": set(votes)}
 
 
 def admin_options(admin: Sess, cid: int, user: Sess) -> list[int]:
@@ -142,13 +131,11 @@ def admin_options(admin: Sess, cid: int, user: Sess) -> list[int]:
 
 
 def main() -> int:
+    require_env("COMPOSE_PROJECT_NAME")
     ap = argparse.ArgumentParser()
     ap.add_argument("--users", type=int, default=30)
     ap.add_argument("--days", type=int, default=3)
-    ap.add_argument("--base")
     a = ap.parse_args()
-    if a.base:
-        common.BASE = a.base
     print(f"Load run {RUN}: {a.users} users, {a.days} day(s) against {common.BASE}")
     t_start = time.perf_counter()
     admin = Sess("admin@oneye.local")
@@ -168,20 +155,23 @@ def main() -> int:
     for d in range(a.days):
         rounds.append(play_day(admin, users, ai, real, start_date + timedelta(days=d), 1.0 if d == 0 else 0.7))
 
-    # cumulative leaderboard == sum of per-round expectations
+    # all-time scores/me == sum of per-round expectations; the (monthly) leaderboard == the rounds dated in its month
     expected = {u.email: sum(r["pts"].get(u.email, 0) for r in rounds) for u in users}
-    lb = {x["nickname"]: x for x in users[0].get("/api/scores/leaderboard/").json()}
+    board = users[0].get("/api/scores/leaderboard/").json()
+    in_month = {u.email: sum(r["pts"].get(u.email, 0) for r in rounds if f"{r['date']:%Y-%m}" == board["month"]) for u in users}
+    lb = {x["nickname"]: x for x in board["rows"]}
     bad = 0
     for u in users:
         row = lb.get(u.me["nickname"])
         sc = u.get("/api/scores/me/").json()
-        if not (sc["total_points"] == expected[u.email] and (row is None and expected[u.email] == 0 and sc["challenges_played"] == 0 or row and row["points"] == expected[u.email])):
+        month_ok = (row is None and in_month[u.email] == 0) or (row is not None and row["points"] == in_month[u.email])
+        if not (sc["total_points"] == expected[u.email] and month_ok):
             bad += 1
-            print("  mismatch", u.email, expected[u.email], sc, row)
+            print("  mismatch", u.email, expected[u.email], in_month[u.email], sc, row)
     C.ok(bad == 0, "cumulative leaderboard/scores == sum of rounds", bad)
-    # played = submitted OR drawn as juror; every recently seen user is drawn (jury_size is large)
-    played = {u.email: len(rounds) for u in users}
-    C.ok(all(u.get("/api/scores/me/").json()["challenges_played"] == played[u.email] for u in users[:5]), "challenges_played cumulative")
+    # played = submitted or voted in the round
+    played = {u.email: sum(u.email in r["voters"] for r in rounds) for u in users}
+    C.ok(all(u.get("/api/scores/me/").json()["challenges_played"] == played[u.email] for u in users), "challenges_played == rounds played")
     hist = users[1].get("/api/challenges/history/").json()
     C.ok(all(any(h["id"] == r["cid"] for h in hist) for r in rounds), "history lists all rounds")
     an = admin.get("/api/backoffice/analytics/").json()

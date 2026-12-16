@@ -17,7 +17,6 @@ urlpatterns = [
     path("api/users/", include("apps.users.urls")),
     path("api/contents/", include("apps.contents.urls")),
     path("api/game/", include("apps.game.urls")),
-    path("api/challenges/", include("apps.challenges.urls")),
     path("api/challenges/", include("apps.juries.urls")),
     path("api/challenges/", include("apps.game.urls_challenges")),
     path("api/scores/", include("apps.scores.urls")),

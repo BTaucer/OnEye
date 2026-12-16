@@ -113,9 +113,12 @@ export const api = {
     ),
   juryReport: (challengeId: number, item_id: number, reason: string) =>
     post<void>(`/api/challenges/${challengeId}/jury/report/`, { item_id, reason }),
+  myResult: (challengeId: number) => request<T.MyResult>(`/api/challenges/${challengeId}/my-result/`),
   reveal: (challengeId: number) => request<T.Reveal>(`/api/challenges/${challengeId}/reveal/`),
   history: () => request<T.HistoryEntry[]>("/api/challenges/history/"),
-  leaderboard: () => request<T.LeaderboardEntry[]>("/api/scores/leaderboard/"),
+  leaderboard: () => request<T.MonthlyLeaderboard>("/api/scores/leaderboard/"),
+  dailyLeaderboard: (signal?: AbortSignal) =>
+    request<T.DailyLeaderboard>("/api/scores/leaderboard/today/", { signal }),
   myScore: () => request<T.MyScore>("/api/scores/me/"),
 
   // ---- backoffice (staff) ----
@@ -133,6 +136,8 @@ export const api = {
     updateContent: (id: number, c: T.BoContentUpdate) =>
       post<T.BoContent>(`/api/backoffice/contents/${id}/update/`, c),
     removeContent: (id: number) => post<void>(`/api/backoffice/contents/${id}/remove/`),
+    removeAllContents: () =>
+      post<T.BoRemoveAllResult>("/api/backoffice/contents/remove-all/"),
     users: () => request<T.BoUser[]>("/api/backoffice/users/"),
     banUser: (id: number) => post<void>(`/api/backoffice/users/${id}/ban/`),
     unbanUser: (id: number) => post<void>(`/api/backoffice/users/${id}/unban/`),
@@ -147,7 +152,6 @@ export const api = {
     updateChallenge: (id: number, c: T.BoChallengeInput) =>
       post<T.BoChallengeDetail>(`/api/backoffice/challenges/${id}/update/`, c),
     openChallenge: (id: number) => post<unknown>(`/api/backoffice/challenges/${id}/open/`),
-    startVoting: (id: number) => post<unknown>(`/api/backoffice/challenges/${id}/start-voting/`),
     closeChallenge: (id: number) => post<unknown>(`/api/backoffice/challenges/${id}/close/`),
     adjustPoints: (userId: number, challenge_id: number, points: number, reason: string) =>
       post<unknown>(`/api/backoffice/users/${userId}/adjust-points/`, { challenge_id, points, reason }),

@@ -21,7 +21,7 @@ class ReadOnlyScopedAdmin(admin.ModelAdmin):
 
 @admin.register(Challenge)
 class ChallengeAdmin(ReadOnlyScopedAdmin):
-    list_display = ["id", "date", "title", "status", "selection_ends_at", "voting_ends_at"]
+    list_display = ["id", "date", "title", "status", "opens_at", "closes_at"]
 
 
 @admin.register(Submission)

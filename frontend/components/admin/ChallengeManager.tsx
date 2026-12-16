@@ -8,7 +8,7 @@ import type { BoChallengeDetail, Origin } from "@/lib/types";
 import { LoadingScreen } from "@/components/shared/LoadingScreen";
 import { ErrorMessage } from "@/components/shared/ErrorMessage";
 import { Button } from "@/components/shared/Button";
-import { addDays, defaultSchedule, fmtDate, fmtDateTime, fmtDayAtTime, inputToApi, isoToInput, withDate } from "@/lib/time";
+import { fmtDate, fmtDateTime } from "@/lib/time";
 import { ErrorText, ChallengeStatusBadge, TableWrap, td, th } from "./helpers";
 import { LifecycleButtons } from "./LifecycleButtons";
 
@@ -28,7 +28,7 @@ function ContentPicker({
   const n = selected.length;
   const warn = n < warnOutside[0] || n > warnOutside[1];
   const { data, error, loading, reload } = useApi(() => api.bo.contents({ origin }), [origin]);
-  const label = origin === "ai" ? "AI slike (opcije za odabir)" : "Stvarne slike";
+  const label = origin === "ai" ? "AI slike (za ocjenu i odabir)" : "Stvarne slike";
   return (
     <fieldset className="space-y-2">
       <legend className="font-semibold">
@@ -78,7 +78,7 @@ function ContentPicker({
   );
 }
 
-type Prefill = { date: string; title: string; start: string; selEnd: string; voteEnd: string };
+type Prefill = { date: string; title: string };
 
 function ChallengeForm({
   initial,
@@ -93,26 +93,10 @@ function ChallengeForm({
 }) {
   const [date, setDate] = useState(initial?.date ?? prefill?.date ?? "");
   const [title, setTitle] = useState(initial?.title ?? prefill?.title ?? "");
-  const def = prefill?.date ? defaultSchedule(prefill.date) : null;
-  const [start, setStart] = useState(isoToInput(initial?.selection_starts_at) || prefill?.start || def?.start || "");
-  const [selEnd, setSelEnd] = useState(isoToInput(initial?.selection_ends_at) || prefill?.selEnd || def?.selEnd || "");
-  const [voteEnd, setVoteEnd] = useState(isoToInput(initial?.voting_ends_at) || prefill?.voteEnd || def?.voteEnd || "");
-  // times the admin edited by hand no longer follow the date
-  const [touched, setTouched] = useState({ start: !!initial || !!prefill?.start, selEnd: !!initial || !!prefill?.selEnd, voteEnd: !!initial || !!prefill?.voteEnd });
-  const [jury, setJury] = useState(initial?.jury_size != null ? String(initial.jury_size) : "");
   const [ai, setAi] = useState<number[]>(initial?.ai_option_ids ?? []);
   const [real, setReal] = useState<number[]>(initial?.real_content_ids ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-
-  function changeDate(d: string) {
-    setDate(d);
-    if (!d) return;
-    const sch = defaultSchedule(d);
-    if (!touched.start) setStart(sch.start);
-    if (!touched.selEnd) setSelEnd(sch.selEnd);
-    if (!touched.voteEnd) setVoteEnd(sch.voteEnd);
-  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -123,10 +107,6 @@ function ChallengeForm({
       title,
       ai_option_ids: ai,
       real_content_ids: real,
-      selection_starts_at: inputToApi(start),
-      selection_ends_at: inputToApi(selEnd),
-      voting_ends_at: inputToApi(voteEnd),
-      jury_size: jury.trim() === "" ? null : Number(jury),
     };
     try {
       const res = initial ? await api.bo.updateChallenge(initial.id, body) : await api.bo.createChallenge(body);
@@ -138,65 +118,24 @@ function ChallengeForm({
     }
   }
 
-  const timeField = (
-    id: string,
-    label: string,
-    value: string,
-    set: (v: string) => void,
-    key: "start" | "selEnd" | "voteEnd",
-  ) => (
-    <div>
-      <label htmlFor={id} className="mb-1 block font-semibold">
-        {label} (HR vrijeme)
-      </label>
-      <input
-        id={id}
-        type="datetime-local"
-        required
-        className="input"
-        value={value}
-        onChange={(e) => {
-          setTouched((t) => ({ ...t, [key]: true }));
-          set(e.target.value);
-        }}
-      />
-    </div>
-  );
-
   return (
     <form onSubmit={submit} className="card space-y-4">
       <h2 className="text-lg font-bold">{initial ? "Uredi izazov (nacrt)" : "Novi izazov"}</h2>
       <div className="grid gap-3">
         <div>
           <label htmlFor="c-date" className="mb-1 block font-semibold">Datum</label>
-          <input id="c-date" type="date" required className="input" value={date} onChange={(e) => changeDate(e.target.value)} />
+          <input id="c-date" type="date" required className="input" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
         <div>
           <label htmlFor="c-title" className="mb-1 block font-semibold">Naslov</label>
           <input id="c-title" required className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
-        {timeField("c-start", "Početak odabira", start, setStart, "start")}
-        {timeField("c-sel", "Kraj odabira / početak glasanja", selEnd, setSelEnd, "selEnd")}
-        {timeField("c-vote", "Kraj glasanja / otkrivanje", voteEnd, setVoteEnd, "voteEnd")}
-        <p className="text-sm text-muted">Zadano: odabir 08:00–16:00, glasanje 16:00–21:00, rezultati u 21:00.</p>
-        <div>
-          <label htmlFor="c-jury" className="mb-1 block font-semibold">Veličina žirija</label>
-          <input
-            id="c-jury"
-            type="number"
-            min={1}
-            className="input"
-            placeholder="automatski (pola aktivnih igrača)"
-            value={jury}
-            onChange={(e) => setJury(e.target.value)}
-          />
-          <p className="mt-1 text-sm text-muted">Prazno = automatski (pola aktivnih igrača, najmanje 3).</p>
-        </div>
+        <p className="text-sm text-muted">Izazov je otvoren cijeli dan, od ponoći do ponoći (HR vrijeme).</p>
       </div>
-      <ContentPicker origin="ai" selected={ai} onChange={setAi} warnOutside={[3, 5]} hint="Preporuka: 4 AI slike (3–5)." />
-      <ContentPicker origin="real" selected={real} onChange={setReal} warnOutside={[3, 6]} hint="Preporuka: 4 stvarne slike (3–6). Miješaju se u skup za žiri." />
+      <ContentPicker origin="ai" selected={ai} onChange={setAi} warnOutside={[3, 5]} hint="Preporuka: 4 AI slike (3–5). Svi igrači ih ocjenjuju, a svatko bira jednu." />
+      <ContentPicker origin="real" selected={real} onChange={setReal} warnOutside={[3, 6]} hint="Preporuka: 4 stvarne slike (3–6). Svi igrači ih ocjenjuju." />
       <p className="text-sm text-muted">
-        Dodjela žirija i miješanje redoslijeda slika događaju se automatski pri pokretanju glasanja.
+        Redoslijed slika miješa se automatski kad se izazov otvori.
       </p>
       <ErrorText error={error} />
       <div className="flex flex-wrap gap-3">
@@ -207,7 +146,7 @@ function ChallengeForm({
   );
 }
 
-function Detail({ id, onEdit, onCopy, onChanged }: { id: number; onEdit: (c: BoChallengeDetail) => void; onCopy: (c: BoChallengeDetail) => void; onChanged: () => void }) {
+function Detail({ id, onEdit, onChanged }: { id: number; onEdit: (c: BoChallengeDetail) => void; onChanged: () => void }) {
   const { data, error, loading, reload } = useApi(() => api.bo.challenge(id), [id]);
   if (loading && !data) return <LoadingScreen fullScreen={false} />;
   if (error && !data) return <ErrorMessage error={error} onRetry={reload} />;
@@ -222,21 +161,13 @@ function Detail({ id, onEdit, onCopy, onChanged }: { id: number; onEdit: (c: BoC
         <h2 className="text-lg font-bold">{data.title}</h2>
         <ChallengeStatusBadge status={data.status} />
       </div>
-      {data.status === "draft" && data.selection_starts_at && (
-        <p className="font-semibold text-yellow">
-          <span aria-hidden="true">⏰ </span>
-          Zakazano — otvara se {fmtDayAtTime(data.selection_starts_at)}
-        </p>
-      )}
       <dl className="grid grid-cols-2 gap-3">
         {[
           ["Datum", fmtDate(data.date)],
-          ["Početak odabira (HR vrijeme)", fmtDateTime(data.selection_starts_at)],
-          ["Kraj odabira (HR vrijeme)", fmtDateTime(data.selection_ends_at)],
-          ["Kraj glasanja (HR vrijeme)", fmtDateTime(data.voting_ends_at)],
-          ["Veličina žirija", data.jury_size ?? "automatski"],
+          ["Otvara se (HR vrijeme)", fmtDateTime(data.opens_at)],
+          ["Zatvara se (HR vrijeme)", fmtDateTime(data.closes_at)],
           ["Odabira (prijava)", data.submissions],
-          ["Stavki za žiri", data.items.length],
+          ["Slika za ocjenu", data.items.length],
           ["AI opcija", data.ai_option_ids.length],
           ["Stvarnih slika", data.real_content_ids.length],
         ].map(([k, v]) => (
@@ -251,14 +182,13 @@ function Detail({ id, onEdit, onCopy, onChanged }: { id: number; onEdit: (c: BoC
         {data.status === "draft" && (
           <Button variant="secondary" onClick={() => onEdit(data)}>Uredi</Button>
         )}
-        <Button variant="secondary" onClick={() => onCopy(data)}>Kopiraj za sljedeći dan</Button>
       </div>
       <div>
-        <h3 className="mb-2 font-bold">Porotnici ({data.jurors.length})</h3>
+        <h3 className="mb-2 font-bold">Igrači koji su glasali ({data.jurors.length})</h3>
         {data.jurors.length === 0 ? (
-          <p className="text-muted">Žiri još nije dodijeljen.</p>
+          <p className="text-muted">Još nitko nije glasao.</p>
         ) : (
-          <TableWrap label="Porotnici">
+          <TableWrap label="Igrači koji su glasali">
             <thead>
               <tr>
                 <th className={th}>Nadimak</th>
@@ -288,25 +218,10 @@ export function ChallengeManager() {
   const datum = useSearchParams().get("datum");
   const [form, setForm] = useState<{ initial: BoChallengeDetail | null; prefill: Prefill | null } | null>(() =>
     datum && /^\d{4}-\d{2}-\d{2}$/.test(datum)
-      ? { initial: null, prefill: { date: datum, title: "", ...defaultSchedule(datum), start: defaultSchedule(datum).start } }
+      ? { initial: null, prefill: { date: datum, title: "" } }
       : null,
   );
 
-  function copyNextDay(c: BoChallengeDetail) {
-    const date = addDays(c.date, 1);
-    const sch = defaultSchedule(date);
-    setSelected(null);
-    setForm({
-      initial: null,
-      prefill: {
-        date,
-        title: c.title,
-        start: withDate(isoToInput(c.selection_starts_at), date) || sch.start,
-        selEnd: withDate(isoToInput(c.selection_ends_at), date) || sch.selEnd,
-        voteEnd: withDate(isoToInput(c.voting_ends_at), date) || sch.voteEnd,
-      },
-    });
-  }
   const [detailKey, setDetailKey] = useState(0);
 
   return (
@@ -316,7 +231,7 @@ export function ChallengeManager() {
         {!form && <Button onClick={() => setForm({ initial: null, prefill: null })}>Novi izazov</Button>}
       </div>
       <p className="text-sm text-muted">
-        Dodjela žirija i miješanje redoslijeda slika događaju se automatski; ne treba ih podešavati ručno.
+        Dane priprema sustav sam iz zalihe slika. Ovdje možeš ručno pripremiti dan, dok je nacrt.
       </p>
 
       {form && (
@@ -348,7 +263,7 @@ export function ChallengeManager() {
               <th className={th}>Naslov</th>
               <th className={th}>Status</th>
               <th className={th}>Odabira</th>
-              <th className={th}>Porotnika</th>
+              <th className={th}>Igrača</th>
               <th className={th}>Glasova</th>
               <th className={th}><span className="sr-only">Radnje</span></th>
             </tr>
@@ -360,7 +275,7 @@ export function ChallengeManager() {
                 <td data-label="Naslov" className={td}>{c.title}</td>
                 <td data-label="Status" className={td}><ChallengeStatusBadge status={c.status} /></td>
                 <td data-label="Odabira" className={td}>{c.submissions}</td>
-                <td data-label="Porotnika" className={td}>{c.jurors}</td>
+                <td data-label="Igrača" className={td}>{c.jurors}</td>
                 <td data-label="Glasova" className={td}>{c.votes}</td>
                 <td data-label="" className={td}>
                   <Button
@@ -386,7 +301,6 @@ export function ChallengeManager() {
           key={`${selected}-${detailKey}`}
           id={selected}
           onEdit={(c) => setForm({ initial: c, prefill: null })}
-          onCopy={copyNextDay}
           onChanged={() => void list.reload()}
         />
       )}

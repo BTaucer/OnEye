@@ -3,12 +3,12 @@ export function VotingProgress({ voted, total }: { voted: number; total: number 
   return (
     <div>
       <div className="flex justify-between text-sm">
-        <span>Glasano: {voted}/{total}</span>
+        <span>Ocijenjeno: {voted}/{total}</span>
         <span className="font-semibold">Preostalo: {Math.max(total - voted, 0)}</span>
       </div>
       <div
         role="progressbar"
-        aria-label="Napredak glasanja"
+        aria-label="Napredak ocjenjivanja"
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={voted}
